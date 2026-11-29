@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#f6f7f9" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)">
   <title>{% block title %}Facturación{% endblock %} · {{ settings.company_name }}</title>
-  <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v=6">
+  <link rel="stylesheet" href="{{ url_for('static', path='app.css') }}?v=7">
   <link rel="icon" href="{{ url_for('static', path='brand/favicon-light.svg') }}" media="(prefers-color-scheme: light)" type="image/svg+xml">
   <link rel="icon" href="{{ url_for('static', path='brand/favicon-dark.svg') }}" media="(prefers-color-scheme: dark)" type="image/svg+xml">
   <link rel="icon" href="{{ url_for('static', path='brand/logo-light.png') }}" media="(prefers-color-scheme: light)" type="image/png">
@@ -34,9 +34,45 @@
           <button type="submit" class="btn btn-sm btn-ghost">Salir</button>
         </form>
       </div>
+      <button
+        class="nav-toggle"
+        type="button"
+        aria-label="Abrir menú"
+        aria-controls="mobile-sidebar"
+        aria-expanded="false"
+        data-sidebar-toggle
+      >
+        <span></span><span></span><span></span>
+      </button>
       {% endif %}
     </div>
   </header>
+
+  {% if request.session.get('admin') %}
+  <div class="sidebar-overlay" data-sidebar-overlay aria-hidden="true"></div>
+  <aside id="mobile-sidebar" class="mobile-sidebar" aria-hidden="true" aria-label="Menú principal">
+    <div class="mobile-sidebar-head">
+      <a class="brand" href="/admin">
+        {% set sidebar_logo = 'brand/logo-light.png' if theme == 'claro' else 'brand/logo-dark.png' %}
+        <img class="brand-logo" src="{{ url_for('static', path=sidebar_logo) }}" alt="{{ settings.company_name }}">
+        <span>{{ settings.company_name }}</span>
+      </a>
+      <button class="sidebar-close" type="button" aria-label="Cerrar menú" data-sidebar-close>&times;</button>
+    </div>
+    <nav class="mobile-nav" aria-label="Secciones">
+      <a href="/admin" class="{% if request.url.path == '/admin' %}active{% endif %}">Facturas</a>
+      <a href="/admin/invoices/new" class="{% if request.url.path == '/admin/invoices/new' %}active{% endif %}">Nueva factura</a>
+      <a href="/admin/settings" class="{% if request.url.path == '/admin/settings' %}active{% endif %}">Configuración</a>
+    </nav>
+    <div class="mobile-sidebar-foot">
+      <span class="sidebar-user">Sesión: {{ request.session.get('admin_user', 'admin') }}</span>
+      <form method="post" action="/logout">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+        <button type="submit" class="btn btn-block">Salir</button>
+      </form>
+    </div>
+  </aside>
+  {% endif %}
 
   <main class="page">
     <div class="container">
@@ -47,6 +83,6 @@
     </div>
   </main>
 
-  <script src="{{ url_for('static', path='app.js') }}?v=6" defer></script>
+  <script src="{{ url_for('static', path='app.js') }}?v=7" defer></script>
 </body>
 </html>

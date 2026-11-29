@@ -216,6 +216,8 @@ def test_admin_can_change_theme(app, client):
     login(client)
     page = client.get("/admin/settings")
     assert 'data-theme="claro"' in page.text
+    assert 'id="mobile-sidebar"' in page.text
+    assert "data-sidebar-toggle" in page.text
     match = re.search(r'name="csrf_token" value="([^"]+)"', page.text)
     assert match
 
