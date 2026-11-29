@@ -184,7 +184,7 @@
       <div class="card-body">
         <ul class="check-list">
           <li><span class="{{ 'ok' if settings.smtp_configured else 'warn' }}">{{ '✓' if settings.smtp_configured else '!' }}</span><span><strong>SMTP:</strong> {{ 'configurado' if settings.smtp_configured else 'no configurado' }}{% if settings.smtp_configured %} · {{ settings.smtp_host }}:{{ settings.smtp_port }}{% endif %}</span></li>
-          <li><span class="{{ 'ok' if settings.whatsapp_cloud_configured else 'warn' }}">{{ '✓' if settings.whatsapp_cloud_configured else '!' }}</span><span><strong>WhatsApp Cloud API:</strong> {{ 'configurado' if settings.whatsapp_cloud_configured else 'no configurado (el enlace wa.me sí funciona)' }}</span></li>
+          <li><span class="ok">✓</span><span><strong>WhatsApp:</strong> enlace manual <span class="mono">wa.me</span> con el mensaje listo para enviar. Sin automatización.</span></li>
           <li><span class="{{ 'ok' if settings.billing_api_key else 'warn' }}">{{ '✓' if settings.billing_api_key else '!' }}</span><span><strong>API de integración:</strong> {{ 'habilitada' if settings.billing_api_key else 'deshabilitada' }}</span></li>
         </ul>
       </div>

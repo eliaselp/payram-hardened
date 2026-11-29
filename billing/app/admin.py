@@ -26,7 +26,6 @@ from app.invoices import (
     ensure_payment_link,
     mark_email_error,
     mark_email_sent,
-    mark_whatsapp_sent,
     reactivate_invoice,
     reconcile_invoice,
 )
@@ -50,7 +49,7 @@ from app.web import (
     require_admin,
     safe_next,
 )
-from app.whatsapp import WhatsAppError, click_to_chat_url, send_cloud_text
+from app.whatsapp import click_to_chat_url
 
 logger = logging.getLogger(__name__)
 
@@ -440,7 +439,6 @@ def _detail_context(request: Request, db: Session, invoice: Invoice) -> dict:
         "whatsapp_url": click_to_chat_url(invoice, settings),
         "webhook_url": f"{settings.base_url}/webhooks/payram",
         "email_configured": settings.smtp_configured,
-        "whatsapp_cloud_configured": settings.whatsapp_cloud_configured,
     }
 
 
@@ -512,23 +510,6 @@ async def invoice_send_email(request: Request, invoice_id: int, db: Session = De
     except (InvoiceError, EmailError, OSError) as exc:
         mark_email_error(db, invoice, str(exc), actor="admin")
         flash(request, f"No se pudo enviar el correo: {exc}", "error")
-    return redirect(f"/admin/invoices/{invoice.id}")
-
-
-@router.post("/admin/invoices/{invoice_id}/send-whatsapp")
-async def invoice_send_whatsapp(request: Request, invoice_id: int, db: Session = Depends(get_db)):
-    require_admin(request)
-    form = await request.form()
-    verify_csrf(request, form.get("csrf_token"))
-    invoice = _get_invoice(db, invoice_id)
-    settings = get_settings(request)
-    try:
-        ensure_payment_link(db, invoice, settings, get_payram(request), actor="admin")
-        send_cloud_text(invoice, settings)
-        mark_whatsapp_sent(db, invoice, actor="admin")
-        flash(request, "Mensaje enviado por WhatsApp Cloud API.", "success")
-    except (InvoiceError, WhatsAppError) as exc:
-        flash(request, f"No se pudo enviar por WhatsApp: {exc}", "error")
     return redirect(f"/admin/invoices/{invoice.id}")
 
 

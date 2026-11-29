@@ -1,22 +1,13 @@
-"""Enlaces de WhatsApp y envío opcional por Cloud API."""
+"""Enlaces manuales de WhatsApp con el mensaje de la factura preparado."""
 
 from __future__ import annotations
 
-import logging
 import re
 from urllib.parse import quote
-
-import httpx
 
 from app.config import Settings
 from app.invoices import public_invoice_url
 from app.models import Invoice
-
-logger = logging.getLogger(__name__)
-
-
-class WhatsAppError(RuntimeError):
-    pass
 
 
 def normalize_phone(phone: str | None, default_country_code: str = "") -> str:
@@ -39,53 +30,30 @@ def normalize_phone(phone: str | None, default_country_code: str = "") -> str:
 def message_text(invoice: Invoice, settings: Settings) -> str:
     url = public_invoice_url(invoice, settings)
     amount = f"USD {invoice.total_cents / 100:,.2f}"
-    return (
-        f"Hola {invoice.customer_name}, te envío la factura {invoice.number} "
-        f"por {amount}. Puedes pagarla aquí: {url}\n\n"
-        f"{settings.payment_methods_note}"
-    )
+    lines = [
+        f"Hola {invoice.customer_name}, te comparto la factura {invoice.number} "
+        f"de {settings.company_name}.",
+        f"Total: {amount}",
+    ]
+    if invoice.description:
+        lines.append(f"Concepto: {invoice.description}")
+    if invoice.due_date:
+        lines.append(f"Vence: {invoice.due_date.strftime('%d/%m/%Y')}")
+    lines.append(f"Ver y pagar: {url}")
+    if settings.payment_methods_note:
+        lines.append("")
+        lines.append(settings.payment_methods_note)
+    return "\n".join(lines)
 
 
 def click_to_chat_url(invoice: Invoice, settings: Settings) -> str:
+    """Abre WhatsApp con el mensaje listo; el operador pulsa enviar.
+
+    Si la factura tiene teléfono, abre el chat de ese cliente. Si no, abre el
+    selector de contactos de WhatsApp con el texto ya preparado.
+    """
     phone = normalize_phone(invoice.customer_phone, settings.default_country_code)
     text = quote(message_text(invoice, settings), safe="")
     if phone:
         return f"https://wa.me/{phone}?text={text}"
     return f"https://wa.me/?text={text}"
-
-
-def send_cloud_text(invoice: Invoice, settings: Settings) -> None:
-    """Envía texto por WhatsApp Cloud API.
-
-    Solo funciona dentro de la ventana de atención de 24 h o con una plantilla
-    aprobada. Para mensajes iniciados por el negocio, configura una plantilla
-    y usa el flujo de plantillas de Meta. El botón wa.me sigue disponible.
-    """
-    if not settings.whatsapp_cloud_configured:
-        raise WhatsAppError("WhatsApp Cloud API no está configurado.")
-    phone = normalize_phone(invoice.customer_phone, settings.default_country_code)
-    if not phone:
-        raise WhatsAppError("La factura no tiene un teléfono válido.")
-    url = f"https://graph.facebook.com/v21.0/{settings.whatsapp_phone_number_id}/messages"
-    payload = {
-        "messaging_product": "whatsapp",
-        "recipient_type": "individual",
-        "to": phone,
-        "type": "text",
-        "text": {"preview_url": True, "body": message_text(invoice, settings)},
-    }
-    try:
-        response = httpx.post(
-            url,
-            json=payload,
-            headers={"Authorization": f"Bearer {settings.whatsapp_cloud_token}"},
-            timeout=15.0,
-        )
-    except httpx.HTTPError as exc:
-        raise WhatsAppError(f"No se pudo conectar con WhatsApp: {exc}") from exc
-    if response.status_code >= 400:
-        logger.error("WhatsApp Cloud API error %s: %s", response.status_code, response.text[:800])
-        raise WhatsAppError(
-            "WhatsApp rechazó el mensaje. Si es el primer contacto, necesitas "
-            "una plantilla aprobada por Meta."
-        )

@@ -452,12 +452,6 @@ def mark_email_error(db: Session, invoice: Invoice, error: str, *, actor: str = 
     db.commit()
 
 
-def mark_whatsapp_sent(db: Session, invoice: Invoice, *, actor: str = "admin") -> None:
-    invoice.whatsapp_sent_at = utcnow()
-    audit(db, "invoice.whatsapp_sent", invoice_id=invoice.id, detail=invoice.customer_phone or "", actor=actor)
-    db.commit()
-
-
 def mark_receipt_sent(db: Session, invoice: Invoice) -> None:
     invoice.receipt_sent_at = utcnow()
     db.commit()

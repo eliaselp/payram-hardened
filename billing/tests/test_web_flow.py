@@ -9,6 +9,7 @@ from sqlalchemy import select
 from app.app_settings import get_admin_password_hash, get_reply_to_email, get_theme
 from app.models import Invoice, PaymentAttempt
 from app.security import verify_password
+from app.whatsapp import click_to_chat_url, message_text
 from tests.helpers import add_attempt, create_invoice_record, login
 
 
@@ -210,6 +211,26 @@ def test_admin_can_change_password(app, client):
 
     login(client, password=new_password)
     assert client.get("/admin").status_code == 200
+
+
+def test_whatsapp_link_is_manual_and_contains_invoice_details(app):
+    db = app.state.db.session()
+    try:
+        invoice = create_invoice_record(db, total_cents=10000)
+        invoice.customer_phone = "+15550100"
+        db.add(invoice)
+        db.commit()
+        db.refresh(invoice)
+        text = message_text(invoice, app.state.settings)
+        url = click_to_chat_url(invoice, app.state.settings)
+    finally:
+        db.close()
+
+    assert url.startswith("https://wa.me/15550100?text=")
+    assert invoice.number in text
+    assert "USD 100.00" in text
+    assert f"/i/{invoice.public_token}" in text
+    assert "Ver y pagar" in text
 
 
 def test_invoice_form_starts_with_one_line_and_tax_preview(app, client):

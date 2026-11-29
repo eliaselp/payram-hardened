@@ -92,12 +92,7 @@ class Settings(BaseSettings):
     smtp_timeout_seconds: float = 20.0
 
     # --- WhatsApp -------------------------------------------------------
-    # El botón wa.me siempre está disponible. El envío automático por Cloud
-    # API es opcional y requiere una plantilla aprobada para iniciar conversación.
-    whatsapp_cloud_token: str = ""
-    whatsapp_phone_number_id: str = ""
-    whatsapp_template_name: str = ""
-    whatsapp_template_language: str = "es"
+    # El botón wa.me abre WhatsApp con el mensaje listo; no hay envío automático.
     default_country_code: str = ""
 
     # --- API interna ----------------------------------------------------
@@ -141,10 +136,6 @@ class Settings(BaseSettings):
     @property
     def smtp_configured(self) -> bool:
         return bool(self.smtp_host and self.smtp_from_email)
-
-    @property
-    def whatsapp_cloud_configured(self) -> bool:
-        return bool(self.whatsapp_cloud_token and self.whatsapp_phone_number_id)
 
     @property
     def payram_configured(self) -> bool:

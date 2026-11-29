@@ -10,9 +10,7 @@
   </div>
   <div class="btn-row">
     <a class="btn" href="/admin/invoices/{{ invoice.id }}/pdf">Descargar PDF</a>
-    {% if invoice.status not in ['paid', 'overpaid'] %}
-      <a class="btn" href="{{ whatsapp_url }}" target="_blank" rel="noopener">WhatsApp</a>
-    {% endif %}
+    <a class="btn" href="{{ whatsapp_url }}" target="_blank" rel="noopener" title="Abrir WhatsApp con el mensaje listo para enviar">Abrir WhatsApp</a>
   </div>
 </div>
 
@@ -114,12 +112,7 @@
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button class="btn btn-block" type="submit">Enviar por correo</button>
           </form>
-          {% if whatsapp_cloud_configured %}
-          <form method="post" action="/admin/invoices/{{ invoice.id }}/send-whatsapp">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-            <button class="btn btn-block" type="submit">Enviar por WhatsApp Cloud</button>
-          </form>
-          {% endif %}
+          <a class="btn btn-block" href="{{ whatsapp_url }}" target="_blank" rel="noopener">Abrir WhatsApp con mensaje</a>
           <form method="post" action="/admin/invoices/{{ invoice.id }}/refresh">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <button class="btn btn-block" type="submit">Sincronizar con PayRam</button>
@@ -139,7 +132,7 @@
         <div class="meta-row"><span class="k">Referencia PayRam</span><span class="v mono">{{ invoice.payram_reference_id or '—' }}</span></div>
         <div class="meta-row"><span class="k">Estado PayRam</span><span class="v">{{ invoice.last_payment_state or '—' }}</span></div>
         <div class="meta-row"><span class="k">Correo enviado</span><span class="v">{{ format_datetime(invoice.email_sent_at) if invoice.email_sent_at else '—' }}</span></div>
-        <div class="meta-row"><span class="k">WhatsApp enviado</span><span class="v">{{ format_datetime(invoice.whatsapp_sent_at) if invoice.whatsapp_sent_at else '—' }}</span></div>
+        <div class="meta-row"><span class="k">WhatsApp</span><span class="v">Manual (wa.me)</span></div>
       </div>
 
       {% if invoice.email_last_error %}
