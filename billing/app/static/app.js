@@ -35,6 +35,49 @@
   const addItem = document.getElementById("add-item");
   const itemsBody = document.getElementById("items-body");
   const itemTemplate = document.getElementById("item-template");
+  const invoiceCalc = document.querySelector("[data-invoice-calc]");
+  const taxInput = document.getElementById("tax_rate");
+
+  function parseCalcNumber(value) {
+    let raw = String(value || "").trim().replace(/USD/gi, "").replace(/\$/g, "").replace(/\s/g, "");
+    if (raw.includes(",") && raw.includes(".")) {
+      raw = raw.replace(/\./g, "").replace(",", ".");
+    } else if (raw.includes(",")) {
+      raw = raw.replace(",", ".");
+    }
+    const number = Number(raw);
+    return Number.isFinite(number) && number > 0 ? number : 0;
+  }
+
+  function formatUsd(cents) {
+    return "USD " + (cents / 100).toLocaleString("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+  }
+
+  function updateInvoiceTotals() {
+    if (!invoiceCalc || !itemsBody) return;
+    let subtotalCents = 0;
+    itemsBody.querySelectorAll("tr").forEach(function (row) {
+      const priceInput = row.querySelector('input[name^="item_price_"]');
+      const quantityInput = row.querySelector('input[name^="item_quantity_"]');
+      const unitCents = Math.round(parseCalcNumber(priceInput && priceInput.value) * 100);
+      const quantity = parseCalcNumber(quantityInput && quantityInput.value) || 1;
+      subtotalCents += Math.round(unitCents * quantity);
+    });
+    const taxRate = Math.min(100, Math.max(0, parseCalcNumber(taxInput && taxInput.value)));
+    const taxCents = Math.round(subtotalCents * taxRate / 100);
+    const totalCents = subtotalCents + taxCents;
+    const subtotalEl = document.getElementById("calc-subtotal");
+    const taxEl = document.getElementById("calc-tax");
+    const rateEl = document.getElementById("calc-tax-rate");
+    const totalEl = document.getElementById("calc-total");
+    if (subtotalEl) subtotalEl.textContent = formatUsd(subtotalCents);
+    if (taxEl) taxEl.textContent = formatUsd(taxCents);
+    if (rateEl) rateEl.textContent = taxRate.toFixed(2);
+    if (totalEl) totalEl.textContent = formatUsd(totalCents);
+  }
 
   function refreshRemoveButtons() {
     if (!itemsBody) return;
@@ -60,6 +103,7 @@
         if (firstInput) firstInput.focus();
       }
       refreshRemoveButtons();
+      updateInvoiceTotals();
     });
 
     itemsBody.addEventListener("click", function (event) {
@@ -69,9 +113,14 @@
       if (itemsBody.children.length <= 1) return;
       button.closest("tr").remove();
       refreshRemoveButtons();
+      updateInvoiceTotals();
     });
 
+    itemsBody.addEventListener("input", updateInvoiceTotals);
+    itemsBody.addEventListener("change", updateInvoiceTotals);
+    if (taxInput) taxInput.addEventListener("input", updateInvoiceTotals);
     refreshRemoveButtons();
+    updateInvoiceTotals();
   }
 
   // Confirmación para acciones destructivas.

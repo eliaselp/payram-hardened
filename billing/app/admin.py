@@ -243,8 +243,6 @@ def _default_form(settings: Settings) -> dict:
 def _default_items() -> list[dict[str, str]]:
     return [
         {"description": "", "quantity": "1", "unit_price": ""},
-        {"description": "", "quantity": "1", "unit_price": ""},
-        {"description": "", "quantity": "1", "unit_price": ""},
     ]
 
 
@@ -301,7 +299,7 @@ def _items_from_form(form) -> list[dict[str, str]]:
         description = str(form.get(f"item_description_{index}") or "")
         quantity = str(form.get(f"item_quantity_{index}") or "1")
         price = str(form.get(f"item_price_{index}") or "")
-        if description or price or index < 3:
+        if description or price or index < 1:
             rows.append({"description": description, "quantity": quantity, "unit_price": price})
     return rows or _default_items()
 

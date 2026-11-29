@@ -286,6 +286,14 @@ table.data .sub { color: var(--muted); font-size: 12.5px; }
 }
 .item-remove:hover { color: var(--danger); border-color: #fecaca; background: var(--danger-soft); }
 .items-actions { margin-top: 10px; }
+.invoice-calc {
+  width: min(360px, 100%); margin: 18px 0 0 auto;
+  border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface-2); padding: 12px 16px;
+}
+.invoice-calc-row { display: flex; justify-content: space-between; gap: 16px; padding: 5px 0; font-size: 13px; color: var(--muted); }
+.invoice-calc-row strong { color: var(--ink); font-variant-numeric: tabular-nums; }
+.invoice-calc-row.total { margin-top: 6px; padding-top: 10px; border-top: 1px solid var(--line-strong); color: var(--ink); font-weight: 700; font-size: 15px; }
 
 /* Detail */
 .detail-grid { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(320px, .9fr); gap: 22px; align-items: start; }

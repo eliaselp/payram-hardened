@@ -58,7 +58,7 @@
 
   <div class="form-section">
     <h3>Líneas</h3>
-    <p class="section-help">Describe cada servicio o producto. El total se calcula automáticamente.</p>
+    <p class="section-help">Describe cada servicio o producto. El impuesto se calcula sobre la suma de las líneas y se suma al total.</p>
     <table class="items-table">
       <thead>
         <tr>
@@ -83,6 +83,12 @@
       <button class="btn btn-sm" type="button" id="add-item">+ Añadir línea</button>
     </div>
 
+    <div class="invoice-calc" id="invoice-calc" data-invoice-calc>
+      <div class="invoice-calc-row"><span>Subtotal líneas</span><strong id="calc-subtotal">USD 0.00</strong></div>
+      <div class="invoice-calc-row"><span>Impuesto (<span id="calc-tax-rate">0.00</span>%)</span><strong id="calc-tax">USD 0.00</strong></div>
+      <div class="invoice-calc-row total"><span>Total a pagar</span><strong id="calc-total">USD 0.00</strong></div>
+    </div>
+
     <template id="item-template">
       <tr>
         <td><input class="input" name="item_description___INDEX__" placeholder="Descripción del servicio"></td>
@@ -99,7 +105,7 @@
       <div class="field">
         <label for="tax_rate">Impuesto (%)</label>
         <input class="input" id="tax_rate" name="tax_rate" value="{{ form.get('tax_rate', '0.00') }}" inputmode="decimal">
-        <span class="hint">0 si no aplica. Ejemplo: 16 para IVA 16%.</span>
+        <span class="hint">0 si no aplica. Se aplica sobre la suma de las líneas y se suma al total. Ejemplo: 16 para IVA 16%.</span>
       </div>
       <div class="field full">
         <label for="notes">Notas para el cliente</label>

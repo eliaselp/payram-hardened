@@ -212,6 +212,15 @@ def test_admin_can_change_password(app, client):
     assert client.get("/admin").status_code == 200
 
 
+def test_invoice_form_starts_with_one_line_and_tax_preview(app, client):
+    login(client)
+    page = client.get("/admin/invoices/new")
+    assert page.status_code == 200
+    assert len(re.findall(r'name="item_description_[0-9]+"', page.text)) == 1
+    assert 'id="invoice-calc"' in page.text
+    assert "se suma al total" in page.text
+
+
 def test_admin_can_change_theme(app, client):
     login(client)
     page = client.get("/admin/settings")
