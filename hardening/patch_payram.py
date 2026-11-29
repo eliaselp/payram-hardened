@@ -292,6 +292,95 @@ def patch_frontend(root: Path) -> None:
     print(f"[hardening] frontend saneado ({changed} archivos modificados)", flush=True)
 
 
+def patch_auth_entry(root: Path) -> None:
+    """Redirige la portada de PayRam al login local, no a payram.com.
+
+    El build del vendor usa la raíz como landing de marketing y todos sus
+    botones abren https://payram.com. Para una instancia self-hosted eso deja
+    al operador fuera de su propio panel. Este parche:
+      - manda a /login cuando no hay sesión;
+      - reemplaza el CTA externo por /login;
+      - cambia el texto del botón;
+      - añade un query de cache-busting a la referencia del chunk, porque
+        Cloudflare cachea los assets de Next con max-age=1 año;
+      - actualiza también el HTML/RSC prerenderizado de la raíz.
+    """
+    if not env_bool("PAYRAM_PATCH_FRONTEND", True):
+        return
+
+    auth_dir = root / "web/.next/static/chunks/app/(auth)"
+    pages = sorted(auth_dir.glob("page-*.js"))
+    if not pages:
+        raise PatchError("No se encontró el chunk de la pantalla de entrada")
+
+    changed = 0
+    markers = [path.name for path in pages]
+    for path in pages:
+        text = path.read_text(encoding="utf-8")
+        new = text
+
+        router_match = re.search(
+            r"function m\(\)\{let ([A-Za-z_$][\w$]*)=\(0,[A-Za-z_$][\w$]*\.useRouter\)\(\)",
+            new,
+        )
+        router_var = router_match.group(1) if router_match else "e"
+
+        old_if = re.search(
+            r"if\(!\(0,([A-Za-z_$][\w$]*)\.rX\)\(\)\)return void [A-Za-z_$][\w$]*\(!0\);",
+            new,
+        )
+        if old_if:
+            auth_var = old_if.group(1)
+            replacement = (
+                f'if(!(0,{auth_var}.rX)())return void {router_var}.push("/login");'
+            )
+            new = new[: old_if.start()] + replacement + new[old_if.end() :]
+
+        new = re.sub(
+            r'window\.open\("https://payram\.com[^"]*","_blank"\)',
+            'window.location.assign("/login")',
+            new,
+        )
+        new = new.replace('"Go to Payram"', '"Sign In"')
+
+        if new != text:
+            path.write_text(new, encoding="utf-8")
+            changed += 1
+        if '.push("/login")' not in new and 'window.location.assign("/login")' not in new:
+            raise PatchError(f"No se pudo redirigir la portada en {path}")
+
+    # El HTML y el RSC prerenderizados también referencian el chunk. Un query
+    # de versión cambia la clave de caché de Cloudflare/browser y fuerza el JS
+    # nuevo. Se incrementa CACHE_VERSION cuando cambie el parche de la portada.
+    cache_version = "3"
+    targets = [
+        root / "web/.next/server/app/(auth)/page_client-reference-manifest.js",
+        root / "web/.next/server/app/index.html",
+        root / "web/.next/server/app/index.rsc",
+        root / "web/.next/server/app/index.segments/!KGF1dGgp/__PAGE__.segment.rsc",
+        root / "web/.next/server/app/index.segments/_full.segment.rsc",
+    ]
+    for target in targets:
+        if not target.is_file():
+            continue
+        text = target.read_text(encoding="utf-8")
+        new = text
+        for marker in markers:
+            new = re.sub(
+                re.escape(marker) + r"(?:\?v=?\d+)?",
+                f"{marker}?v={cache_version}",
+                new,
+            )
+        if new != text:
+            target.write_text(new, encoding="utf-8")
+            changed += 1
+
+    if changed:
+        print(f"[hardening] portada local aplicada ({changed} archivos)", flush=True)
+    else:
+        print("[hardening] portada local ya aplicada", flush=True)
+
+
 def validate(root: Path) -> None:
     if root != Path("/"):
         return
@@ -319,6 +408,7 @@ def main() -> int:
     patch_config(root)
     patch_nginx(root)
     patch_frontend(root)
+    patch_auth_entry(root)
 
     if root == Path("/"):
         # El binario arranca con un entrypoint propio; validar antes de exec.
