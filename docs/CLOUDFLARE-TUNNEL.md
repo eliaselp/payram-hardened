@@ -1,4 +1,4 @@
-# Cloudflare Tunnel para `payment.accesscontrol.ink`
+# Cloudflare Tunnel para `payment.example.com`
 
 Este modo protege la IP del VPS: **cloudflared sale a Cloudflare por 443/TCP** y
 no se publican 80/443 en el host. Cloudflare termina TLS en el edge y envía el
@@ -11,8 +11,8 @@ Cliente
   → Cloudflare edge (HTTPS)
   → tunnel (cloudflared saliente)
   → http://caddy:80 (red Docker)
-      ├── payment.accesscontrol.ink → PayRam
-      └── billing.accesscontrol.ink → Billing
+      ├── payment.example.com → PayRam
+      └── billing.example.com → Billing
 ```
 
 Caddy escucha en `127.0.0.1:80` y en la red Docker. No hay `A`/`AAAA` pública
@@ -28,8 +28,8 @@ del VPS para estos hostnames; Cloudflare crea un `CNAME` proxied al tunnel.
 
 | Hostname | Service |
 |---|---|
-| `payment.accesscontrol.ink` | `http://caddy:80` |
-| `billing.accesscontrol.ink` | `http://caddy:80` |
+| `payment.example.com` | `http://caddy:80` |
+| `billing.example.com` | `http://caddy:80` |
 
 Cloudflare crea los CNAME proxied. Si existe un `A`/`AAAA` viejo para
 `payment` o `billing`, bórralo para que no compita.
@@ -49,8 +49,8 @@ sudo GHCR_TOKEN=ghp_xxx ./setup.sh \
 El script usa constantes para tu caso:
 
 ```text
-BILLING_DOMAIN=billing.accesscontrol.ink
-PAYRAM_DOMAIN=payment.accesscontrol.ink
+BILLING_DOMAIN=billing.example.com
+PAYRAM_DOMAIN=payment.example.com
 ```
 
 Solo pide por consola el **Cloudflare Tunnel token**. Puedes sobrescribir los
@@ -62,8 +62,8 @@ Puedes pasarlos sin interacción:
 sudo -E \
   GHCR_TOKEN=ghp_xxx \
   CLOUDFLARE_TUNNEL_TOKEN='eyJ...' \
-  BILLING_DOMAIN='billing.accesscontrol.ink' \
-  PAYRAM_DOMAIN='payment.accesscontrol.ink' \
+  BILLING_DOMAIN='billing.example.com' \
+  PAYRAM_DOMAIN='payment.example.com' \
   ./setup.sh --tunnel --accept-risk --yes
 ```
 
@@ -94,8 +94,8 @@ docker compose -f docker-compose.qa.yml --env-file .env.qa \
 docker compose -f docker-compose.qa.yml --env-file .env.qa \
   --profile tunnel logs -f cloudflared
 
-curl -I https://payment.accesscontrol.ink
-curl -I https://billing.accesscontrol.ink
+curl -I https://payment.example.com
+curl -I https://billing.example.com
 ```
 
 En Cloudflare, el tunnel debe estar **Healthy** y los dos hostnames deben

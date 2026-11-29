@@ -59,7 +59,7 @@ Para proteger la IP del VPS:
 sudo GHCR_TOKEN=... ./setup.sh --tunnel --accept-risk
 ```
 
-El script usa `billing.accesscontrol.ink` y `payment.accesscontrol.ink` como
+El script usa `billing.example.com` y `payment.example.com` como
 constantes y solo pide el `CLOUDFLARE_TUNNEL_TOKEN`. No abre 80/443; Caddy
 escucha en localhost y cloudflared conecta a `http://caddy:80`. Ver
 [docs/CLOUDFLARE-TUNNEL.md](CLOUDFLARE-TUNNEL.md).

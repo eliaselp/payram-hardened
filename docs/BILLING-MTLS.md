@@ -1,7 +1,7 @@
 # mTLS para el panel de Billing
 
 Objetivo: que `/`, `/admin*`, `/login` y `/logout` de
-`billing.accesscontrol.ink` solo respondan si el cliente presenta un
+`billing.example.com` solo respondan si el cliente presenta un
 certificado válido. Sin certificado, Caddy responde **404**. Los links
 públicos `/i/*` y el webhook `/webhooks/payram` siguen abiertos.
 
@@ -34,7 +34,7 @@ En Cloudflare:
 
 1. **SSL/TLS → Client Certificates**.
 2. **Create certificate**.
-3. Selecciona el hostname `billing.accesscontrol.ink`.
+3. Selecciona el hostname `billing.example.com`.
 4. Descarga el certificado y la clave privada.
 5. Instálalos solo en los dispositivos/servicios autorizados.
 
@@ -83,7 +83,7 @@ a 404. Tienes dos opciones:
 Crea una regla WAF para las rutas de admin:
 
 ```text
-(http.host eq "billing.accesscontrol.ink"
+(http.host eq "billing.example.com"
  and http.request.uri.path matches "^/(admin|login|logout)")
  and (not cf.tls_client_auth.cert_verified
       or cf.tls_client_auth.cert_revoked)
@@ -93,7 +93,7 @@ Acción: **Block** con respuesta personalizada **404**.
 
 ### Opción B: Worker (plan Free)
 
-Asocia un Worker a `billing.accesscontrol.ink` para las rutas de admin:
+Asocia un Worker a `billing.example.com` para las rutas de admin:
 
 ```js
 export default {
@@ -115,7 +115,7 @@ comprobación como defensa en profundidad.
 Sin certificado:
 
 ```bash
-curl -i https://billing.accesscontrol.ink/admin
+curl -i https://billing.example.com/admin
 # HTTP/2 404
 ```
 
@@ -125,14 +125,14 @@ Con certificado:
 curl -i \
   --cert client.pem \
   --key client.key \
-  https://billing.accesscontrol.ink/admin
+  https://billing.example.com/admin
 # 200 o redirect al login
 ```
 
 Los links públicos deben seguir funcionando sin certificado:
 
 ```bash
-curl -i https://billing.accesscontrol.ink/i/<token>
+curl -i https://billing.example.com/i/<token>
 # 200
 ```
 

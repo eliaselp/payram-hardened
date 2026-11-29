@@ -537,8 +537,8 @@ prepare_env() {
   if [[ "$EDGE_MODE" == "tunnel" ]]; then
     # Constantes para este despliegue. Se pueden sobrescribir con --domain /
     # --payram-domain o variables de entorno, pero no se preguntan.
-    BILLING_DOMAIN="${requested_billing:-billing.accesscontrol.ink}"
-    PAYRAM_DOMAIN="${requested_payram:-payment.accesscontrol.ink}"
+    BILLING_DOMAIN="${requested_billing:-billing.example.com}"
+    PAYRAM_DOMAIN="${requested_payram:-payment.example.com}"
     if [[ -z "$CLOUDFLARE_TUNNEL_TOKEN" ]]; then
       if [[ -t 0 ]]; then
         read_secret "Cloudflare Tunnel token: " CLOUDFLARE_TUNNEL_TOKEN
