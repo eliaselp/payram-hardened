@@ -143,6 +143,29 @@
     </div>
 
     <div class="card">
+      <div class="card-header"><h2>Apariencia</h2></div>
+      <div class="card-body">
+        <form method="post" action="/admin/settings/theme" class="stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="theme-options">
+            <label class="theme-option">
+              <input type="radio" name="theme" value="claro" {% if theme == 'claro' %}checked{% endif %}>
+              <span>Claro</span>
+            </label>
+            <label class="theme-option">
+              <input type="radio" name="theme" value="oscuro" {% if theme == 'oscuro' %}checked{% endif %}>
+              <span>Oscuro</span>
+            </label>
+          </div>
+          <span class="hint">El tema se guarda en la base de datos y se aplica a tu sesión.</span>
+          <div class="btn-row">
+            <button class="btn btn-primary" type="submit">Guardar tema</button>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <div class="card">
       <div class="card-header"><h2>Canales de envío</h2></div>
       <div class="card-body">
         <ul class="check-list">

@@ -14,6 +14,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
+from app.app_settings import get_theme
 from app.config import Settings
 from app.models import Invoice
 from app.security import ensure_csrf_token
@@ -155,6 +156,14 @@ def login_redirect(request: Request) -> RedirectResponse:
     return redirect(f"/login?next={quote(target, safe='')}")
 
 
+def current_theme(request: Request) -> str:
+    try:
+        with request.app.state.db.session() as session:
+            return get_theme(session)
+    except Exception:
+        return "claro"
+
+
 def render(
     request: Request,
     name: str,
@@ -166,6 +175,7 @@ def render(
     ctx: dict[str, Any] = {
         "request": request,
         "settings": settings,
+        "theme": current_theme(request),
         "csrf_token": ensure_csrf_token(request),
         "flashes": pop_flashes(request),
         "status_label": status_label,

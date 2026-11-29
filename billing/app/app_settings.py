@@ -10,6 +10,10 @@ from app.models import AppSetting, AuditLog
 
 REPLY_TO_KEY = "reply_to_email"
 ADMIN_PASSWORD_HASH_KEY = "admin_password_hash"
+THEME_KEY = "theme"
+THEME_LIGHT = "claro"
+THEME_DARK = "oscuro"
+THEMES = {THEME_LIGHT, THEME_DARK}
 
 
 def get_setting(db: Session, key: str, default: str = "") -> str:
@@ -49,6 +53,11 @@ def get_reply_to_email(db: Session) -> str:
 def get_admin_password_hash(db: Session, settings: Settings) -> str:
     """El hash guardado desde el panel manda sobre ADMIN_PASSWORD_HASH."""
     return get_setting(db, ADMIN_PASSWORD_HASH_KEY, "").strip() or settings.admin_password_hash or ""
+
+
+def get_theme(db: Session) -> str:
+    value = get_setting(db, THEME_KEY, THEME_LIGHT).strip().lower()
+    return value if value in THEMES else THEME_LIGHT
 
 
 def ensure_default_settings(db: Database, settings: Settings) -> None:

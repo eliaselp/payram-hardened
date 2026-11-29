@@ -6,7 +6,7 @@ import httpx
 import respx
 from sqlalchemy import select
 
-from app.app_settings import get_admin_password_hash, get_reply_to_email
+from app.app_settings import get_admin_password_hash, get_reply_to_email, get_theme
 from app.models import Invoice, PaymentAttempt
 from app.security import verify_password
 from tests.helpers import add_attempt, create_invoice_record, login
@@ -210,6 +210,27 @@ def test_admin_can_change_password(app, client):
 
     login(client, password=new_password)
     assert client.get("/admin").status_code == 200
+
+
+def test_admin_can_change_theme(app, client):
+    login(client)
+    page = client.get("/admin/settings")
+    assert 'data-theme="claro"' in page.text
+    match = re.search(r'name="csrf_token" value="([^"]+)"', page.text)
+    assert match
+
+    response = client.post(
+        "/admin/settings/theme",
+        data={"csrf_token": match.group(1), "theme": "oscuro"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    with app.state.db.session() as db:
+        assert get_theme(db) == "oscuro"
+
+    page = client.get("/admin/settings")
+    assert 'data-theme="oscuro"' in page.text
 
 
 def test_api_create_invoice_and_idempotency(app, client):

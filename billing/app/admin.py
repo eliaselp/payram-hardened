@@ -679,3 +679,18 @@ async def settings_password(request: Request, db: Session = Depends(get_db)):
         "success",
     )
     return redirect("/login")
+
+
+@router.post("/admin/settings/theme")
+async def settings_theme(request: Request, db: Session = Depends(get_db)):
+    require_admin(request)
+    form = await request.form()
+    verify_csrf(request, form.get("csrf_token"))
+    theme = str(form.get("theme") or "").strip().lower()
+    if theme not in {"claro", "oscuro"}:
+        flash(request, "Tema inválido.", "error")
+        return redirect("/admin/settings")
+
+    set_setting(db, "theme", theme, actor="admin")
+    flash(request, f"Tema cambiado a {theme}.", "success")
+    return redirect("/admin/settings")
