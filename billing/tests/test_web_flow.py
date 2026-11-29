@@ -6,6 +6,7 @@ import httpx
 import respx
 from sqlalchemy import select
 
+from app.app_settings import get_reply_to_email
 from app.models import Invoice, PaymentAttempt
 from tests.helpers import add_attempt, create_invoice_record, login
 
@@ -143,6 +144,41 @@ def test_admin_login_dashboard_and_create_invoice(app, client):
     )
     assert logout.status_code == 303
     assert client.get("/admin", follow_redirects=False).status_code == 303
+
+
+def test_admin_can_update_reply_to_in_database(app, client):
+    login(client)
+    page = client.get("/admin/settings")
+    match = re.search(r'name="csrf_token" value="([^"]+)"', page.text)
+    assert match
+
+    response = client.post(
+        "/admin/settings/reply-to",
+        data={
+            "csrf_token": match.group(1),
+            "reply_to_email": "support@example.com",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    with app.state.db.session() as db:
+        assert get_reply_to_email(db) == "support@example.com"
+
+    page = client.get("/admin/settings")
+    assert "support@example.com" in page.text
+
+    response = client.post(
+        "/admin/settings/reply-to",
+        data={
+            "csrf_token": match.group(1),
+            "reply_to_email": "not-an-email",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+    with app.state.db.session() as db:
+        assert get_reply_to_email(db) == "support@example.com"
 
 
 def test_api_create_invoice_and_idempotency(app, client):

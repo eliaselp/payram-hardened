@@ -14,6 +14,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app import admin, api, health, public, webhooks
+from app.app_settings import ensure_default_settings
 from app.config import Settings, get_settings
 from app.db import Database
 from app.payram import PayRamClient
@@ -42,6 +43,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     database = Database(settings.database_url)
     if settings.auto_create_schema:
         database.create_all()
+    ensure_default_settings(database, settings)
 
     app = FastAPI(
         title="PayRam Billing",

@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.app_settings import get_reply_to_email
 from app.config import Settings
 from app.db import get_db
 from app.invoices import apply_payment_status, mark_receipt_sent
@@ -30,7 +31,12 @@ def _send_receipt_task(invoice_id: int, session_factory, settings: Settings) -> 
         if not invoice or invoice.receipt_sent_at or not settings.smtp_configured:
             return
         pdf_bytes = build_invoice_pdf(invoice, settings)
-        send_receipt_email(invoice, settings, pdf_bytes)
+        send_receipt_email(
+            invoice,
+            settings,
+            pdf_bytes,
+            reply_to=get_reply_to_email(db),
+        )
         mark_receipt_sent(db, invoice)
         logger.info("Recibo enviado para %s", invoice.number)
     except Exception:

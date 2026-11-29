@@ -63,24 +63,33 @@ def _send(message: EmailMessage, settings: Settings) -> None:
         raise EmailError(f"No se pudo enviar el correo: {exc}") from exc
 
 
-def send_invoice_email(invoice: Invoice, settings: Settings, pdf_bytes: bytes) -> None:
+def send_invoice_email(
+    invoice: Invoice,
+    settings: Settings,
+    pdf_bytes: bytes,
+    *,
+    reply_to: str | None = None,
+) -> None:
+    contact_email = reply_to or settings.company_email
     pay_url = public_invoice_url(invoice, settings)
     html = _env.get_template("email/invoice.html").render(
         invoice=invoice,
         settings=settings,
         pay_url=pay_url,
+        reply_to=contact_email,
     )
     text = _env.get_template("email/invoice.txt").render(
         invoice=invoice,
         settings=settings,
         pay_url=pay_url,
+        reply_to=contact_email,
     )
     message = EmailMessage()
     message["Subject"] = f"Factura {invoice.number} — {settings.company_name}"
     message["From"] = _from_header(settings)
     message["To"] = invoice.customer_email
-    if settings.company_email:
-        message["Reply-To"] = settings.company_email
+    if reply_to:
+        message["Reply-To"] = reply_to
     message.set_content(text)
     message.add_alternative(html, subtype="html")
     message.add_attachment(
@@ -92,24 +101,33 @@ def send_invoice_email(invoice: Invoice, settings: Settings, pdf_bytes: bytes) -
     _send(message, settings)
 
 
-def send_receipt_email(invoice: Invoice, settings: Settings, pdf_bytes: bytes | None = None) -> None:
+def send_receipt_email(
+    invoice: Invoice,
+    settings: Settings,
+    pdf_bytes: bytes | None = None,
+    *,
+    reply_to: str | None = None,
+) -> None:
+    contact_email = reply_to or settings.company_email
     pay_url = public_invoice_url(invoice, settings)
     html = _env.get_template("email/receipt.html").render(
         invoice=invoice,
         settings=settings,
         pay_url=pay_url,
+        reply_to=contact_email,
     )
     text = _env.get_template("email/receipt.txt").render(
         invoice=invoice,
         settings=settings,
         pay_url=pay_url,
+        reply_to=contact_email,
     )
     message = EmailMessage()
     message["Subject"] = f"Pago recibido — Factura {invoice.number}"
     message["From"] = _from_header(settings)
     message["To"] = invoice.customer_email
-    if settings.company_email:
-        message["Reply-To"] = settings.company_email
+    if reply_to:
+        message["Reply-To"] = reply_to
     message.set_content(text)
     message.add_alternative(html, subtype="html")
     if pdf_bytes:

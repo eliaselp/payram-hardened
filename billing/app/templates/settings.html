@@ -51,11 +51,40 @@
           <dt>URL pública</dt><dd class="mono">{{ settings.base_url }}</dd>
           <dt>Empresa</dt><dd>{{ settings.company_legal_name }}</dd>
           <dt>ID fiscal</dt><dd>{{ settings.company_tax_id }}</dd>
-          <dt>Correo de facturación</dt><dd>{{ settings.company_email }}</dd>
+          <dt>Correo de empresa</dt><dd>{{ settings.company_email }}</dd>
           <dt>Prefijo</dt><dd class="mono">{{ settings.invoice_prefix }}</dd>
           <dt>Vigencia del link</dt><dd>{{ settings.invoice_link_ttl_days }} días</dd>
           <dt>Impuesto por defecto</dt><dd>{{ percent(settings.default_tax_rate_bps) }}</dd>
           <dt>Zona horaria</dt><dd>{{ settings.display_timezone }}</dd>
+        </dl>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h2>Correo</h2></div>
+      <div class="card-body">
+        <form method="post" action="/admin/settings/reply-to" class="stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="field">
+            <label for="reply_to_email">Reply-To</label>
+            <input
+              class="input"
+              id="reply_to_email"
+              name="reply_to_email"
+              type="email"
+              value="{{ reply_to_email }}"
+              placeholder="support@example.com"
+              maxlength="320"
+            >
+            <span class="hint">Se guarda en la base de datos y se usa como Reply-To en facturas y recibos. Déjalo vacío para no enviar Reply-To.</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" type="submit">Guardar Reply-To</button>
+          </div>
+        </form>
+        <dl class="kv mt-2">
+          <dt>Remitente</dt><dd class="mono">{{ settings.smtp_from_email or '—' }}</dd>
+          <dt>Reply-To actual</dt><dd class="mono">{{ reply_to_email or '—' }}</dd>
         </dl>
       </div>
     </div>

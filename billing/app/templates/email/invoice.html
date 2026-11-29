@@ -45,7 +45,7 @@
           <tr>
             <td style="padding:18px 30px;background:#f8fafc;border-top:1px solid #e2e8f0;font-size:11px;line-height:1.5;color:#64748b;">
               {{ settings.company_legal_name }} · {{ settings.company_address }}<br>
-              {{ settings.company_email }}{% if settings.company_phone %} · {{ settings.company_phone }}{% endif %}<br>
+              {{ reply_to }}{% if settings.company_phone %} · {{ settings.company_phone }}{% endif %}<br>
               {{ settings.invoice_footer_note }}
             </td>
           </tr>

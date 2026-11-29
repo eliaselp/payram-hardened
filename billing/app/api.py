@@ -11,6 +11,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.app_settings import get_reply_to_email
 from app.config import Settings
 from app.db import get_db
 from app.invoices import (
@@ -176,7 +177,12 @@ def api_create_invoice(
     if payload.send_email and settings.smtp_configured:
         try:
             pdf_bytes = build_invoice_pdf(invoice, settings)
-            send_invoice_email(invoice, settings, pdf_bytes)
+            send_invoice_email(
+                invoice,
+                settings,
+                pdf_bytes,
+                reply_to=get_reply_to_email(db),
+            )
             from app.invoices import mark_email_sent
 
             mark_email_sent(db, invoice, actor="api")

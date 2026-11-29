@@ -142,6 +142,18 @@ class WebhookEvent(Base):
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
 
 
+class AppSetting(Base):
+    """Configuración editable desde el panel, persistida en la base de datos."""
+
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
 

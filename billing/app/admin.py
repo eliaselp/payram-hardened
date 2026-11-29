@@ -6,11 +6,13 @@ import logging
 from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 
+from email_validator import EmailNotValidError, validate_email
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
+from app.app_settings import get_reply_to_email, set_setting
 from app.config import Settings
 from app.db import get_db
 from app.invoices import (
@@ -361,7 +363,12 @@ async def invoice_create(request: Request, db: Session = Depends(get_db)):
     if form.get("send_email") and settings.smtp_configured:
         try:
             pdf_bytes = build_invoice_pdf(invoice, settings)
-            send_invoice_email(invoice, settings, pdf_bytes)
+            send_invoice_email(
+                invoice,
+                settings,
+                pdf_bytes,
+                reply_to=get_reply_to_email(db),
+            )
             mark_email_sent(db, invoice, actor="admin")
             flash(request, f"Factura {invoice.number} creada y enviada por correo.", "success")
         except (EmailError, OSError) as exc:
@@ -485,14 +492,15 @@ async def invoice_send_email(request: Request, invoice_id: int, db: Session = De
     verify_csrf(request, form.get("csrf_token"))
     invoice = _get_invoice(db, invoice_id)
     settings = get_settings(request)
+    reply_to = get_reply_to_email(db)
     try:
         if invoice.status in {"paid", "overpaid"}:
             pdf_bytes = build_invoice_pdf(invoice, settings)
-            send_receipt_email(invoice, settings, pdf_bytes)
+            send_receipt_email(invoice, settings, pdf_bytes, reply_to=reply_to)
         else:
             ensure_payment_link(db, invoice, settings, get_payram(request), actor="admin")
             pdf_bytes = build_invoice_pdf(invoice, settings)
-            send_invoice_email(invoice, settings, pdf_bytes)
+            send_invoice_email(invoice, settings, pdf_bytes, reply_to=reply_to)
         mark_email_sent(db, invoice, actor="admin")
         flash(request, f"Correo enviado a {invoice.customer_email}.", "success")
     except (InvoiceError, EmailError, OSError) as exc:
@@ -564,7 +572,7 @@ def invoice_pdf(request: Request, invoice_id: int, db: Session = Depends(get_db)
 
 
 @router.get("/admin/settings")
-def settings_page(request: Request):
+def settings_page(request: Request, db: Session = Depends(get_db)):
     require_admin(request)
     settings = get_settings(request)
     payram_ok = False
@@ -596,5 +604,31 @@ def settings_page(request: Request):
             "payram_pairs": payram_pairs,
             "masked_key": masked_key,
             "webhook_url": f"{settings.base_url}/webhooks/payram",
+            "reply_to_email": get_reply_to_email(db),
         },
     )
+
+
+@router.post("/admin/settings/reply-to")
+async def settings_reply_to(request: Request, db: Session = Depends(get_db)):
+    require_admin(request)
+    form = await request.form()
+    verify_csrf(request, form.get("csrf_token"))
+    value = str(form.get("reply_to_email") or "").strip()
+    if value:
+        try:
+            value = validate_email(value, check_deliverability=False).normalized
+        except EmailNotValidError:
+            flash(request, "El Reply-To no es un correo válido.", "error")
+            return redirect("/admin/settings")
+        if len(value) > 320:
+            flash(request, "El Reply-To es demasiado largo.", "error")
+            return redirect("/admin/settings")
+
+    set_setting(db, "reply_to_email", value, actor="admin")
+    flash(
+        request,
+        "Reply-To actualizado." if value else "Reply-To eliminado.",
+        "success",
+    )
+    return redirect("/admin/settings")

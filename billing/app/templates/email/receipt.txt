@@ -13,4 +13,4 @@ Ver factura:
 Gracias por tu pago.
 
 {{ settings.company_legal_name }}
-{{ settings.company_email }}
+{{ reply_to }}
