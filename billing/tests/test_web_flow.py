@@ -6,16 +6,11 @@ import httpx
 import respx
 from sqlalchemy import select
 
-from app.app_settings import (
-    get_admin_password_hash,
-    get_payram_config,
-    get_reply_to_email,
-    get_theme,
-)
-from app.models import Invoice, PaymentAttempt
+from app.app_settings import get_payram_config, get_reply_to_email, get_theme
+from app.models import Invoice, PaymentAttempt, User, UserSetting
 from app.security import verify_password
 from app.whatsapp import click_to_chat_url, message_text
-from tests.helpers import add_attempt, create_invoice_record, login
+from tests.helpers import add_attempt, create_invoice_record, default_user_id, login
 
 
 def test_public_invoice_and_pay_redirect(app, client):
@@ -170,7 +165,7 @@ def test_admin_can_update_reply_to_in_database(app, client):
     assert response.status_code == 303
 
     with app.state.db.session() as db:
-        assert get_reply_to_email(db) == "support@example.com"
+        assert get_reply_to_email(db, default_user_id(db)) == "support@example.com"
 
     page = client.get("/admin/settings")
     assert "support@example.com" in page.text
@@ -185,7 +180,7 @@ def test_admin_can_update_reply_to_in_database(app, client):
     )
     assert response.status_code == 303
     with app.state.db.session() as db:
-        assert get_reply_to_email(db) == "support@example.com"
+        assert get_reply_to_email(db, default_user_id(db)) == "support@example.com"
 
 
 def test_admin_can_change_password(app, client):
@@ -209,10 +204,9 @@ def test_admin_can_change_password(app, client):
     assert response.headers["location"] == "/login"
 
     with app.state.db.session() as db:
-        assert verify_password(
-            new_password,
-            get_admin_password_hash(db, app.state.settings),
-        )
+        user = db.get(User, default_user_id(db))
+        assert user is not None
+        assert verify_password(new_password, user.password_hash)
 
     login(client, password=new_password)
     assert client.get("/admin").status_code == 200
@@ -264,14 +258,19 @@ def test_admin_can_change_theme(app, client):
     assert response.status_code == 303
 
     with app.state.db.session() as db:
-        assert get_theme(db) == "oscuro"
+        assert get_theme(db, default_user_id(db)) == "oscuro"
 
     page = client.get("/admin/settings")
     assert 'data-theme="oscuro"' in page.text
 
 
 def test_payram_must_be_configured_before_new_invoice(app, client):
-    app.state.settings.payram_api_key = ""
+    with app.state.db.session() as db:
+        uid = default_user_id(db)
+        row = db.get(UserSetting, (uid, "payram_api_key"))
+        assert row is not None
+        row.value = ""
+        db.commit()
     login(client)
 
     blocked = client.get("/admin/invoices/new", follow_redirects=False)
@@ -296,7 +295,7 @@ def test_payram_must_be_configured_before_new_invoice(app, client):
     assert response.status_code == 303
 
     with app.state.db.session() as db:
-        cfg = get_payram_config(db, app.state.settings)
+        cfg = get_payram_config(db, app.state.settings, default_user_id(db))
         assert cfg.base_url == "http://caddy:8080"
         assert cfg.public_url == "https://payram.test"
         assert cfg.api_key == "db-payram-key"
@@ -364,7 +363,12 @@ def test_api_create_invoice_and_idempotency(app, client):
 def test_public_payment_error_is_generic(app, client):
     from tests.helpers import create_invoice_record
 
-    app.state.settings.payram_api_key = ""
+    with app.state.db.session() as db:
+        uid = default_user_id(db)
+        row = db.get(UserSetting, (uid, "payram_api_key"))
+        assert row is not None
+        row.value = ""
+        db.commit()
     db = app.state.db.session()
     try:
         invoice = create_invoice_record(db, total_cents=1000)

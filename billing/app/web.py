@@ -16,7 +16,7 @@ from jinja2 import Environment, FileSystemLoader, select_autoescape
 
 from app.app_settings import get_payram_configured, get_theme
 from app.config import Settings
-from app.models import Invoice
+from app.models import Invoice, User
 from app.security import ensure_csrf_token
 
 templates = Jinja2Templates(
@@ -140,9 +140,38 @@ def safe_next(value: str | None, default: str = "/admin") -> str:
     return default
 
 
+def session_user(request: Request) -> User | None:
+    """Carga el usuario de la sesión sin lanzar excepción.
+
+    Se usa para contexto de plantillas y para el tema. Si la cuenta fue
+    desactivada o borrada, limpia la sesión.
+    """
+    user_id = request.session.get("user_id")
+    if not user_id:
+        return None
+    try:
+        with request.app.state.db.session() as db:
+            user = db.get(User, int(user_id))
+            if not user or not user.is_active:
+                request.session.clear()
+                return None
+            return user
+    except Exception:
+        return None
+
+
 def require_admin(request: Request) -> None:
-    if not request.session.get("admin"):
-        raise LoginRequired()
+    if not session_user(request):
+        raise LoginRequired
+
+
+def get_current_user(request: Request, db) -> User:
+    user_id = request.session.get("user_id")
+    user = db.get(User, int(user_id)) if user_id else None
+    if not user or not user.is_active:
+        request.session.clear()
+        raise LoginRequired
+    return user
 
 
 def redirect(url: str, status_code: int = 303) -> RedirectResponse:
@@ -158,16 +187,22 @@ def login_redirect(request: Request) -> RedirectResponse:
 
 def current_theme(request: Request) -> str:
     try:
+        user_id = request.session.get("user_id")
         with request.app.state.db.session() as session:
-            return get_theme(session)
+            return get_theme(session, int(user_id) if user_id else None)
     except Exception:
         return "claro"
 
 
 def current_payram_configured(request: Request) -> bool:
     try:
+        user_id = request.session.get("user_id")
+        if not user_id:
+            return False
         with request.app.state.db.session() as session:
-            return get_payram_configured(session, request.app.state.settings)
+            return get_payram_configured(
+                session, request.app.state.settings, int(user_id)
+            )
     except Exception:
         return False
 
@@ -183,6 +218,7 @@ def render(
     ctx: dict[str, Any] = {
         "request": request,
         "settings": settings,
+        "current_user": session_user(request),
         "theme": current_theme(request),
         "payram_configured": current_payram_configured(request),
         "csrf_token": ensure_csrf_token(request),

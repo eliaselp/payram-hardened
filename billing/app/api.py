@@ -11,22 +11,28 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.app_settings import get_payram_configured, get_reply_to_email
+from app.app_settings import (
+    build_payram_client,
+    get_payram_configured,
+    get_reply_to_email,
+)
 from app.config import Settings
 from app.db import get_db
 from app.invoices import (
     InvoiceError,
     create_invoice,
     ensure_payment_link,
+    external_id_key,
+    external_id_value,
     pdf_url,
     public_invoice_url,
     reconcile_invoice,
 )
 from app.mailer import EmailError, send_invoice_email
-from app.models import Invoice
+from app.models import Invoice, User
 from app.payram import PayRamError
 from app.pdf import build_invoice_pdf
-from app.security import verify_api_key
+from app.users import user_for_api_key
 from app.web import local_today
 
 router = APIRouter(prefix="/api/v1")
@@ -52,15 +58,21 @@ class InvoiceIn(BaseModel):
     send_email: bool = False
 
 
-def require_api_key(
+def require_api_user(
     request: Request,
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
-) -> None:
+    db: Session = Depends(get_db),
+) -> User:
     settings: Settings = request.app.state.settings
-    if not settings.billing_api_key:
-        raise HTTPException(status_code=503, detail="La API está deshabilitada (BILLING_API_KEY vacío).")
-    if not verify_api_key(x_api_key, settings.billing_api_key):
+    if not settings.billing_api_key and not x_api_key:
+        raise HTTPException(
+            status_code=503,
+            detail="La API está deshabilitada (no hay API keys configuradas).",
+        )
+    user = user_for_api_key(db, x_api_key)
+    if not user:
         raise HTTPException(status_code=401, detail="API key inválida.")
+    return user
 
 
 def _usd(cents: int) -> str:
@@ -70,7 +82,7 @@ def _usd(cents: int) -> str:
 def invoice_to_dict(invoice: Invoice, settings: Settings) -> dict:
     return {
         "number": invoice.number,
-        "external_id": invoice.external_id,
+        "external_id": external_id_value(invoice),
         "status": invoice.status,
         "customer": {
             "name": invoice.customer_name,
@@ -113,20 +125,26 @@ def api_health():
     return {"ok": True}
 
 
-@router.post("/invoices", status_code=201, dependencies=[Depends(require_api_key)])
+@router.post("/invoices", status_code=201)
 def api_create_invoice(
     payload: InvoiceIn,
     request: Request,
+    user: User = Depends(require_api_user),
     db: Session = Depends(get_db),
 ):
     settings: Settings = request.app.state.settings
-    if not get_payram_configured(db, settings):
+    if not get_payram_configured(db, settings, user.id):
         raise HTTPException(
             status_code=503,
             detail="PayRam no está configurado. Configúralo en Configuración.",
         )
     if payload.external_id:
-        existing = db.scalar(select(Invoice).where(Invoice.external_id == payload.external_id))
+        existing = db.scalar(
+            select(Invoice).where(
+                Invoice.user_id == user.id,
+                Invoice.external_id == external_id_key(user.id, payload.external_id),
+            )
+        )
         if existing:
             return invoice_to_dict(existing, settings)
 
@@ -143,6 +161,7 @@ def api_create_invoice(
     try:
         invoice = create_invoice(
             db,
+            user_id=user.id,
             customer_name=payload.customer_name,
             customer_email=str(payload.customer_email),
             customer_phone=payload.customer_phone,
@@ -160,7 +179,12 @@ def api_create_invoice(
         )
     except InvoiceError as exc:
         if payload.external_id:
-            existing = db.scalar(select(Invoice).where(Invoice.external_id == payload.external_id))
+            existing = db.scalar(
+                select(Invoice).where(
+                    Invoice.user_id == user.id,
+                    Invoice.external_id == external_id_key(user.id, payload.external_id),
+                )
+            )
             if existing:
                 return invoice_to_dict(existing, settings)
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -171,7 +195,7 @@ def api_create_invoice(
             db,
             invoice,
             settings,
-            request.app.state.payram,
+            build_payram_client(db, settings, user.id),
             actor="api",
         )
     except InvoiceError as exc:
@@ -186,11 +210,11 @@ def api_create_invoice(
                 invoice,
                 settings,
                 pdf_bytes,
-                reply_to=get_reply_to_email(db),
+                reply_to=get_reply_to_email(db, user.id),
             )
             from app.invoices import mark_email_sent
 
-            mark_email_sent(db, invoice, actor="api")
+            mark_email_sent(db, invoice, actor=f"api:{user.username}")
             email_sent = True
         except (EmailError, OSError) as exc:
             email_error = str(exc)
@@ -204,26 +228,38 @@ def api_create_invoice(
     return result
 
 
-@router.get("/invoices/{number}", dependencies=[Depends(require_api_key)])
+@router.get("/invoices/{number}")
 def api_get_invoice(
     number: str,
     request: Request,
+    user: User = Depends(require_api_user),
     db: Session = Depends(get_db),
 ):
-    invoice = db.scalar(select(Invoice).where(Invoice.number == number.upper()))
+    invoice = db.scalar(
+        select(Invoice).where(
+            Invoice.user_id == user.id,
+            Invoice.number == number.upper(),
+        )
+    )
     if not invoice:
         raise HTTPException(status_code=404, detail="Factura no encontrada.")
     return invoice_to_dict(invoice, request.app.state.settings)
 
 
-@router.post("/invoices/{number}/link", dependencies=[Depends(require_api_key)])
+@router.post("/invoices/{number}/link")
 def api_create_link(
     number: str,
     request: Request,
     force_new: bool = Query(default=False),
+    user: User = Depends(require_api_user),
     db: Session = Depends(get_db),
 ):
-    invoice = db.scalar(select(Invoice).where(Invoice.number == number.upper()))
+    invoice = db.scalar(
+        select(Invoice).where(
+            Invoice.user_id == user.id,
+            Invoice.number == number.upper(),
+        )
+    )
     if not invoice:
         raise HTTPException(status_code=404, detail="Factura no encontrada.")
     try:
@@ -231,9 +267,9 @@ def api_create_link(
             db,
             invoice,
             request.app.state.settings,
-            request.app.state.payram,
+            build_payram_client(db, request.app.state.settings, user.id),
             force_new=force_new,
-            actor="api",
+            actor=f"api:{user.username}",
         )
     except InvoiceError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -245,29 +281,46 @@ def api_create_link(
     }
 
 
-@router.post("/invoices/{number}/refresh", dependencies=[Depends(require_api_key)])
+@router.post("/invoices/{number}/refresh")
 def api_refresh_invoice(
     number: str,
     request: Request,
+    user: User = Depends(require_api_user),
     db: Session = Depends(get_db),
 ):
-    invoice = db.scalar(select(Invoice).where(Invoice.number == number.upper()))
+    invoice = db.scalar(
+        select(Invoice).where(
+            Invoice.user_id == user.id,
+            Invoice.number == number.upper(),
+        )
+    )
     if not invoice:
         raise HTTPException(status_code=404, detail="Factura no encontrada.")
     try:
-        reconcile_invoice(db, invoice, request.app.state.payram, actor="api")
+        reconcile_invoice(
+            db,
+            invoice,
+            build_payram_client(db, request.app.state.settings, user.id),
+            actor=f"api:{user.username}",
+        )
     except PayRamError as exc:
         raise HTTPException(status_code=502, detail=f"PayRam: {exc}") from exc
     return invoice_to_dict(invoice, request.app.state.settings)
 
 
-@router.get("/invoices/{number}/pdf", dependencies=[Depends(require_api_key)])
+@router.get("/invoices/{number}/pdf")
 def api_invoice_pdf(
     number: str,
     request: Request,
+    user: User = Depends(require_api_user),
     db: Session = Depends(get_db),
 ):
-    invoice = db.scalar(select(Invoice).where(Invoice.number == number.upper()))
+    invoice = db.scalar(
+        select(Invoice).where(
+            Invoice.user_id == user.id,
+            Invoice.number == number.upper(),
+        )
+    )
     if not invoice:
         raise HTTPException(status_code=404, detail="Factura no encontrada.")
     pdf_bytes = build_invoice_pdf(invoice, request.app.state.settings)

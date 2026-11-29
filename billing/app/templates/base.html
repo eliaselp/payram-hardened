@@ -21,7 +21,7 @@
         <img class="brand-logo" src="{{ url_for('static', path=logo_path) }}" alt="{{ settings.company_name }}">
         <span>{{ settings.company_name }}<small>Facturación y links de pago</small></span>
       </a>
-      {% if request.session.get('admin') %}
+      {% if current_user %}
       <nav class="nav">
         <a href="/admin" class="{% if request.url.path == '/admin' %}active{% endif %}">Facturas</a>
         {% if payram_configured %}
@@ -30,7 +30,7 @@
         <a href="/admin/settings" class="{% if request.url.path == '/admin/settings' %}active{% endif %}">Configuración</a>
       </nav>
       <div class="topbar-actions">
-        <span class="topbar-user">{{ request.session.get('admin_user', 'admin') }}</span>
+        <span class="topbar-user">{{ current_user.username }}</span>
         <form method="post" action="/logout">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
           <button type="submit" class="btn btn-sm btn-ghost">Salir</button>
@@ -50,7 +50,7 @@
     </div>
   </header>
 
-  {% if request.session.get('admin') %}
+  {% if current_user %}
   <div class="sidebar-overlay" data-sidebar-overlay aria-hidden="true"></div>
   <aside id="mobile-sidebar" class="mobile-sidebar" aria-hidden="true" aria-label="Menú principal">
     <div class="mobile-sidebar-head">
@@ -69,7 +69,7 @@
       <a href="/admin/settings" class="{% if request.url.path == '/admin/settings' %}active{% endif %}">Configuración</a>
     </nav>
     <div class="mobile-sidebar-foot">
-      <span class="sidebar-user">Sesión: {{ request.session.get('admin_user', 'admin') }}</span>
+      <span class="sidebar-user">Sesión: {{ current_user.username }}</span>
       <form method="post" action="/logout">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
         <button type="submit" class="btn btn-block">Salir</button>

@@ -118,7 +118,7 @@
       <div class="card-header"><h2>Cuenta</h2></div>
       <div class="card-body">
         <p class="small muted mb-2">
-          Usuario actual: <span class="mono">{{ settings.admin_username }}</span>
+          Usuario actual: <span class="mono">{{ current_user.username }}</span>{% if current_user.email %} · <span class="mono">{{ current_user.email }}</span>{% endif %}
         </p>
         <form method="post" action="/admin/settings/password" class="stack">
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
@@ -210,7 +210,7 @@
         <ul class="check-list">
           <li><span class="{{ 'ok' if settings.smtp_configured else 'warn' }}">{{ '✓' if settings.smtp_configured else '!' }}</span><span><strong>SMTP:</strong> {{ 'configurado' if settings.smtp_configured else 'no configurado' }}{% if settings.smtp_configured %} · {{ settings.smtp_host }}:{{ settings.smtp_port }}{% endif %}</span></li>
           <li><span class="ok">✓</span><span><strong>WhatsApp:</strong> enlace manual <span class="mono">wa.me</span> con el mensaje listo para enviar. Sin automatización.</span></li>
-          <li><span class="{{ 'ok' if settings.billing_api_key else 'warn' }}">{{ '✓' if settings.billing_api_key else '!' }}</span><span><strong>API de integración:</strong> {{ 'habilitada' if settings.billing_api_key else 'deshabilitada' }}</span></li>
+          <li><span class="{{ 'ok' if current_user.api_key_hash else 'warn' }}">{{ '✓' if current_user.api_key_hash else '!' }}</span><span><strong>API de integración:</strong> {{ 'habilitada para este usuario' if current_user.api_key_hash else 'sin API key para este usuario' }}</span></li>
         </ul>
       </div>
     </div>

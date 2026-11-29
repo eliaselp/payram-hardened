@@ -1,4 +1,4 @@
-"""Configuración editable desde el panel, persistida en la base de datos."""
+"""Configuración editable por usuario, persistida en la base de datos."""
 
 from __future__ import annotations
 
@@ -7,11 +7,10 @@ from dataclasses import dataclass
 from sqlalchemy.orm import Session
 
 from app.config import Settings
-from app.db import Database
-from app.models import AppSetting, AuditLog
+from app.models import AuditLog, UserSetting
+from app.payram import PayRamClient
 
 REPLY_TO_KEY = "reply_to_email"
-ADMIN_PASSWORD_HASH_KEY = "admin_password_hash"
 THEME_KEY = "theme"
 THEME_LIGHT = "claro"
 THEME_DARK = "oscuro"
@@ -20,33 +19,35 @@ PAYRAM_API_KEY_KEY = "payram_api_key"
 PAYRAM_BASE_URL_KEY = "payram_base_url"
 PAYRAM_PUBLIC_URL_KEY = "payram_public_url"
 
+# Claves legacy de la instalación de un solo administrador. Solo se usan para
+# migrar la primera cuenta; el código nuevo no las lee para decisiones.
+LEGACY_ADMIN_PASSWORD_HASH_KEY = "admin_password_hash"
 
-def get_setting(db: Session, key: str, default: str = "") -> str:
-    row = db.get(AppSetting, key)
+
+def get_user_setting(db: Session, user_id: int, key: str, default: str = "") -> str:
+    row = db.get(UserSetting, (user_id, key))
     return row.value if row is not None else default
 
 
-def set_setting(
+def set_user_setting(
     db: Session,
+    user_id: int,
     key: str,
     value: str,
     *,
     actor: str = "system",
 ) -> None:
-    row = db.get(AppSetting, key)
+    row = db.get(UserSetting, (user_id, key))
     if row is None:
-        row = AppSetting(key=key, value=value)
+        row = UserSetting(user_id=user_id, key=key, value=value)
         db.add(row)
     else:
         row.value = value
 
-    audit_detail = (
-        "[redacted]"
-        if key in {ADMIN_PASSWORD_HASH_KEY, PAYRAM_API_KEY_KEY}
-        else value[:4000]
-    )
+    audit_detail = "[redacted]" if key == PAYRAM_API_KEY_KEY else value[:4000]
     db.add(
         AuditLog(
+            user_id=user_id,
             actor=actor,
             action=f"setting.{key}.updated",
             detail=audit_detail,
@@ -55,17 +56,14 @@ def set_setting(
     db.commit()
 
 
-def get_reply_to_email(db: Session) -> str:
-    return get_setting(db, REPLY_TO_KEY, "").strip()
+def get_reply_to_email(db: Session, user_id: int) -> str:
+    return get_user_setting(db, user_id, REPLY_TO_KEY, "").strip()
 
 
-def get_admin_password_hash(db: Session, settings: Settings) -> str:
-    """El hash guardado desde el panel manda sobre ADMIN_PASSWORD_HASH."""
-    return get_setting(db, ADMIN_PASSWORD_HASH_KEY, "").strip() or settings.admin_password_hash or ""
-
-
-def get_theme(db: Session) -> str:
-    value = get_setting(db, THEME_KEY, THEME_LIGHT).strip().lower()
+def get_theme(db: Session, user_id: int | None) -> str:
+    if not user_id:
+        return THEME_LIGHT
+    value = get_user_setting(db, user_id, THEME_KEY, THEME_LIGHT).strip().lower()
     return value if value in THEMES else THEME_LIGHT
 
 
@@ -80,15 +78,23 @@ class PayRamConfig:
         return bool(self.base_url and self.api_key)
 
 
-def get_payram_config(db: Session, settings: Settings) -> PayRamConfig:
-    """Configuración de PayRam: la DB manda sobre el entorno."""
-    base_url = get_setting(db, PAYRAM_BASE_URL_KEY, "").strip() or settings.payram_base_url
+def get_payram_config(db: Session, settings: Settings, user_id: int) -> PayRamConfig:
+    """Configuración de PayRam aislada por usuario.
+
+    El entorno solo aporta valores iniciales; una vez existe la fila del
+    usuario, la base de datos manda y nunca se comparte la API key entre
+    cuentas.
+    """
+    base_url = (
+        get_user_setting(db, user_id, PAYRAM_BASE_URL_KEY, "").strip()
+        or settings.payram_base_url
+    )
     public_url = (
-        get_setting(db, PAYRAM_PUBLIC_URL_KEY, "").strip()
+        get_user_setting(db, user_id, PAYRAM_PUBLIC_URL_KEY, "").strip()
         or settings.payram_public_url
         or base_url
     )
-    api_key = get_setting(db, PAYRAM_API_KEY_KEY, "").strip() or settings.payram_api_key
+    api_key = get_user_setting(db, user_id, PAYRAM_API_KEY_KEY, "").strip()
     return PayRamConfig(
         base_url=base_url.rstrip("/"),
         public_url=public_url.rstrip("/"),
@@ -96,34 +102,21 @@ def get_payram_config(db: Session, settings: Settings) -> PayRamConfig:
     )
 
 
-def get_payram_configured(db: Session, settings: Settings) -> bool:
-    return get_payram_config(db, settings).configured
+def get_payram_configured(db: Session, settings: Settings, user_id: int) -> bool:
+    return get_payram_config(db, settings, user_id).configured
 
 
-def ensure_default_settings(db: Database, settings: Settings) -> None:
-    """Siembra una sola vez valores iniciales en app_settings.
-
-    Reply-To viene de COMPANY_EMAIL; las URLs de PayRam vienen del entorno.
-    La API key de PayRam no se siembra: se configura desde el panel.
-    """
-    defaults = {
-        REPLY_TO_KEY: settings.company_email.strip(),
-        PAYRAM_BASE_URL_KEY: settings.payram_base_url.strip(),
-        PAYRAM_PUBLIC_URL_KEY: (settings.payram_public_url or settings.payram_base_url).strip(),
-    }
-    with db.session() as session:
-        changed = False
-        for key, value in defaults.items():
-            if not value or session.get(AppSetting, key) is not None:
-                continue
-            session.add(AppSetting(key=key, value=value))
-            session.add(
-                AuditLog(
-                    actor="system",
-                    action=f"setting.{key}.seeded",
-                    detail=value[:4000],
-                )
-            )
-            changed = True
-        if changed:
-            session.commit()
+def build_payram_client(
+    db: Session,
+    settings: Settings,
+    user_id: int,
+    *,
+    timeout: float | None = None,
+) -> PayRamClient:
+    config = get_payram_config(db, settings, user_id)
+    return PayRamClient(
+        config.base_url,
+        config.api_key,
+        timeout=settings.payram_timeout_seconds if timeout is None else timeout,
+        public_url=config.public_url,
+    )

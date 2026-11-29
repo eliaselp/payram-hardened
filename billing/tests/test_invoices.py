@@ -9,6 +9,7 @@ import respx
 from app.invoices import create_invoice, ensure_payment_link, reconcile_invoice
 from app.payram import PayRamClient
 from app.pdf import build_invoice_pdf
+from tests.helpers import default_user_id
 
 
 def test_invoice_totals_and_number(app):
@@ -16,6 +17,7 @@ def test_invoice_totals_and_number(app):
     try:
         invoice = create_invoice(
             db,
+            user_id=default_user_id(db),
             customer_name="ACME",
             customer_email="acme@example.com",
             customer_phone=None,
@@ -45,6 +47,7 @@ def test_payram_create_payment_payload(app):
     try:
         invoice = create_invoice(
             db,
+            user_id=default_user_id(db),
             customer_name="ACME",
             customer_email="acme@example.com",
             customer_phone=None,
@@ -86,6 +89,7 @@ def test_partial_payment_new_link_uses_remaining_amount(app):
     try:
         invoice = create_invoice(
             db,
+            user_id=default_user_id(db),
             customer_name="ACME",
             customer_email="acme@example.com",
             customer_phone=None,
@@ -148,6 +152,7 @@ def test_reconcile_marks_paid(app):
     try:
         invoice = create_invoice(
             db,
+            user_id=default_user_id(db),
             customer_name="ACME",
             customer_email="acme@example.com",
             customer_phone=None,
@@ -190,6 +195,7 @@ def test_pdf_generation(app):
     try:
         invoice = create_invoice(
             db,
+            user_id=default_user_id(db),
             customer_name="ACME",
             customer_email="acme@example.com",
             customer_phone="+15550100",

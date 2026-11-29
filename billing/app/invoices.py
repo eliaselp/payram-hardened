@@ -34,6 +34,27 @@ class InvoiceError(ValueError):
     """Error de negocio mostrable al usuario."""
 
 
+def external_id_key(user_id: int, external_id: str | None) -> str | None:
+    """Clave interna única para el external_id de un tenant.
+
+    La columna conserva un índice UNIQUE global por compatibilidad con la
+    instalación anterior, pero el valor visible para cada usuario sigue siendo
+    el suyo. Así dos usuarios pueden usar el mismo `order-123` sin colisionar.
+    """
+    value = (external_id or "").strip()
+    if not value:
+        return None
+    return f"u{user_id}:{value[:110]}"
+
+
+def external_id_value(invoice: Invoice) -> str | None:
+    value = invoice.external_id
+    if not value:
+        return None
+    prefix = f"u{invoice.user_id}:"
+    return value.removeprefix(prefix)
+
+
 def ensure_utc(value: datetime | None) -> datetime | None:
     if value is None:
         return None
@@ -46,11 +67,20 @@ def audit(
     db: Session,
     action: str,
     *,
+    user_id: int | None = None,
     invoice_id: int | None = None,
     detail: str = "",
     actor: str = "system",
 ) -> None:
-    db.add(AuditLog(actor=actor, action=action, invoice_id=invoice_id, detail=detail[:4000]))
+    db.add(
+        AuditLog(
+            user_id=user_id,
+            actor=actor,
+            action=action,
+            invoice_id=invoice_id,
+            detail=detail[:4000],
+        )
+    )
 
 
 def _compute_totals(items: list[dict[str, Any]], tax_rate_bps: int) -> tuple[list[dict], int, int, int]:
@@ -110,6 +140,7 @@ def _compute_totals(items: list[dict[str, Any]], tax_rate_bps: int) -> tuple[lis
 def create_invoice(
     db: Session,
     *,
+    user_id: int,
     customer_name: str,
     customer_email: str,
     customer_phone: str | None,
@@ -135,8 +166,7 @@ def create_invoice(
         customer_email = validated.normalized.lower()
     except EmailNotValidError as exc:
         raise InvoiceError("El correo del cliente no es válido.") from exc
-    if external_id:
-        external_id = external_id.strip()[:120] or None
+    external_id = external_id_key(user_id, external_id)
 
     normalized_items, subtotal, tax_cents, total = _compute_totals(items, tax_rate_bps)
     issue_date = issue_date or date.today()
@@ -144,6 +174,7 @@ def create_invoice(
         raise InvoiceError("La fecha de vencimiento no puede ser anterior a la de emisión.")
 
     invoice = Invoice(
+        user_id=user_id,
         number=f"TMP-{uuid.uuid4().hex}",
         customer_name=customer_name,
         customer_email=customer_email,
@@ -174,7 +205,14 @@ def create_invoice(
     try:
         db.flush()
         invoice.number = f"{prefix}-{issue_date.year}-{invoice.id:05d}"
-        audit(db, "invoice.created", invoice_id=invoice.id, detail=invoice.number, actor=actor)
+        audit(
+            db,
+            "invoice.created",
+            user_id=user_id,
+            invoice_id=invoice.id,
+            detail=invoice.number,
+            actor=actor,
+        )
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -224,7 +262,7 @@ def ensure_payment_link(
     if existing and not force_new:
         return existing
 
-    if not get_payram_configured(db, settings):
+    if not get_payram_configured(db, settings, invoice.user_id):
         raise InvoiceError(
             "PayRam aún no está configurado. Configúralo en Configuración."
         )
@@ -247,6 +285,7 @@ def ensure_payment_link(
         audit(
             db,
             "payment_link.failed",
+            user_id=invoice.user_id,
             invoice_id=invoice.id,
             detail=f"{exc} {exc.detail or ''}".strip(),
             actor=actor,
@@ -255,6 +294,7 @@ def ensure_payment_link(
         raise InvoiceError(f"No se pudo crear el link de pago: {exc}") from exc
 
     attempt = PaymentAttempt(
+        user_id=invoice.user_id,
         invoice_id=invoice.id,
         reference_id=link.reference_id,
         url=link.checkout_url,
@@ -273,7 +313,14 @@ def ensure_payment_link(
     if invoice.status == "cancelled" and force_new:
         invoice.status = "open"
         invoice.cancelled_at = None
-    audit(db, "payment_link.created", invoice_id=invoice.id, detail=link.reference_id, actor=actor)
+    audit(
+        db,
+        "payment_link.created",
+        user_id=invoice.user_id,
+        invoice_id=invoice.id,
+        detail=link.reference_id,
+        actor=actor,
+    )
     db.commit()
     db.refresh(attempt)
     return attempt
@@ -356,6 +403,7 @@ def apply_payment_status(
             audit(
                 db,
                 "invoice.paid",
+                user_id=invoice.user_id,
                 invoice_id=invoice.id,
                 detail=f"{state} paid_cents={paid_cents} ref={attempt.reference_id}",
                 actor=actor,
@@ -426,7 +474,14 @@ def cancel_invoice(db: Session, invoice: Invoice, *, actor: str = "admin") -> No
         raise InvoiceError("No se puede anular una factura pagada.")
     invoice.status = "cancelled"
     invoice.cancelled_at = utcnow()
-    audit(db, "invoice.cancelled", invoice_id=invoice.id, detail=invoice.number, actor=actor)
+    audit(
+        db,
+        "invoice.cancelled",
+        user_id=invoice.user_id,
+        invoice_id=invoice.id,
+        detail=invoice.number,
+        actor=actor,
+    )
     db.commit()
 
 
@@ -435,7 +490,14 @@ def reactivate_invoice(db: Session, invoice: Invoice, *, actor: str = "admin") -
         raise InvoiceError("Una factura pagada no se puede reactivar.")
     invoice.status = "open" if invoice.payram_url else "draft"
     invoice.cancelled_at = None
-    audit(db, "invoice.reactivated", invoice_id=invoice.id, detail=invoice.number, actor=actor)
+    audit(
+        db,
+        "invoice.reactivated",
+        user_id=invoice.user_id,
+        invoice_id=invoice.id,
+        detail=invoice.number,
+        actor=actor,
+    )
     db.commit()
 
 
@@ -443,13 +505,27 @@ def mark_email_sent(db: Session, invoice: Invoice, *, actor: str = "admin") -> N
     invoice.email_sent_at = utcnow()
     invoice.sent_at = invoice.sent_at or utcnow()
     invoice.email_last_error = None
-    audit(db, "invoice.email_sent", invoice_id=invoice.id, detail=invoice.customer_email, actor=actor)
+    audit(
+        db,
+        "invoice.email_sent",
+        user_id=invoice.user_id,
+        invoice_id=invoice.id,
+        detail=invoice.customer_email,
+        actor=actor,
+    )
     db.commit()
 
 
 def mark_email_error(db: Session, invoice: Invoice, error: str, *, actor: str = "admin") -> None:
     invoice.email_last_error = error[:2000]
-    audit(db, "invoice.email_failed", invoice_id=invoice.id, detail=error[:2000], actor=actor)
+    audit(
+        db,
+        "invoice.email_failed",
+        user_id=invoice.user_id,
+        invoice_id=invoice.id,
+        detail=error[:2000],
+        actor=actor,
+    )
     db.commit()
 
 

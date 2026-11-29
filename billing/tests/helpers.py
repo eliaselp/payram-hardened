@@ -7,15 +7,47 @@ import re
 from datetime import UTC, datetime, timedelta
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.invoices import create_invoice
-from app.models import Invoice, PaymentAttempt
+from app.models import Invoice, PaymentAttempt, User
+from app.users import create_user
+
+
+def default_user_id(db: Session) -> int:
+    user_id = db.scalar(select(User.id).order_by(User.id).limit(1))
+    assert user_id is not None
+    return int(user_id)
+
+
+def create_tenant(
+    app,
+    *,
+    username: str,
+    password: str = "tenant-secret-123",
+    email: str | None = None,
+    api_key: str = "tenant-api-key",
+    payram_api_key: str = "tenant-payram-key",
+) -> tuple[int, str]:
+    with app.state.db.session() as db:
+        user, _ = create_user(
+            db,
+            app.state.settings,
+            username=username,
+            email=email,
+            password=password,
+            api_key=api_key,
+            payram_base_url="https://payram.test",
+            payram_api_key=payram_api_key,
+        )
+        return user.id, user.webhook_token
 
 
 def create_invoice_record(
     db: Session,
     *,
+    user_id: int | None = None,
     customer_email: str = "cliente@example.com",
     total_cents: int = 10_000,
     tax_rate_bps: int = 0,
@@ -27,8 +59,10 @@ def create_invoice_record(
         unit = base
     else:
         unit = total_cents
+    user_id = user_id or default_user_id(db)
     invoice = create_invoice(
         db,
+        user_id=user_id,
         customer_name="Cliente Prueba",
         customer_email=customer_email,
         customer_phone="+15550100",
@@ -63,6 +97,7 @@ def add_attempt(
         else None
     )
     attempt = PaymentAttempt(
+        user_id=invoice.user_id,
         invoice_id=invoice.id,
         reference_id=reference,
         url=f"https://payram.test/payments?reference_id={reference}&host=https%3A%2F%2Fpayram.test",
@@ -118,24 +153,33 @@ def webhook_payload(
     }
 
 
-def post_webhook(client: TestClient, payload: dict, key: str = "test-payram-key"):
+def post_webhook(
+    client: TestClient,
+    payload: dict,
+    key: str = "test-payram-key",
+    path: str = "/webhooks/payram",
+):
     raw = json.dumps(payload, separators=(",", ":")).encode()
     signature = "sha256=" + hmac.new(key.encode(), raw, hashlib.sha256).hexdigest()
     return client.post(
-        "/webhooks/payram",
+        path,
         content=raw,
         headers={"X-Payram-Signature": signature, "Content-Type": "application/json"},
     )
 
 
-def login(client: TestClient, password: str = "admin-secret-123") -> None:
+def login_as(
+    client: TestClient,
+    username: str,
+    password: str = "admin-secret-123",
+) -> None:
     response = client.get("/login")
     match = re.search(r'name="csrf_token" value="([^"]+)"', response.text)
     assert match, response.text[:500]
     response = client.post(
         "/login",
         data={
-            "username": "admin",
+            "username": username,
             "password": password,
             "csrf_token": match.group(1),
             "next": "/admin",
@@ -143,3 +187,7 @@ def login(client: TestClient, password: str = "admin-secret-123") -> None:
         follow_redirects=False,
     )
     assert response.status_code == 303, response.text[:500]
+
+
+def login(client: TestClient, password: str = "admin-secret-123") -> None:
+    login_as(client, "admin", password)

@@ -1,4 +1,4 @@
-"""Webhook firmado de PayRam."""
+"""Webhook firmado de PayRam, aislado por usuario."""
 
 from __future__ import annotations
 
@@ -15,16 +15,22 @@ from app.config import Settings
 from app.db import get_db
 from app.invoices import apply_payment_status, mark_receipt_sent
 from app.mailer import send_receipt_email
-from app.models import Invoice, PaymentAttempt, WebhookEvent, utcnow
+from app.models import Invoice, PaymentAttempt, User, WebhookEvent, utcnow
 from app.payram import PayRamClient, PayRamError, parse_webhook_payload
 from app.pdf import build_invoice_pdf
+from app.users import default_user
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
 
-def _send_receipt_task(invoice_id: int, session_factory, settings: Settings) -> None:
+def _send_receipt_task(
+    invoice_id: int,
+    session_factory,
+    settings: Settings,
+    user_id: int,
+) -> None:
     db = session_factory()
     try:
         invoice = db.get(Invoice, invoice_id)
@@ -35,7 +41,7 @@ def _send_receipt_task(invoice_id: int, session_factory, settings: Settings) -> 
             invoice,
             settings,
             pdf_bytes,
-            reply_to=get_reply_to_email(db),
+            reply_to=get_reply_to_email(db, user_id),
         )
         mark_receipt_sent(db, invoice)
         logger.info("Recibo enviado para %s", invoice.number)
@@ -45,20 +51,82 @@ def _send_receipt_task(invoice_id: int, session_factory, settings: Settings) -> 
         db.close()
 
 
-@router.post("/webhooks/payram")
-async def payram_webhook(
+def _webhook_user(
+    db: Session,
+    token: str | None,
+    reference_id: str,
+) -> tuple[User | None, PaymentAttempt | None]:
+    if token:
+        user = db.scalar(
+            select(User).where(
+                User.webhook_token == token,
+                User.is_active.is_(True),
+            )
+        )
+        if not user:
+            return None, None
+        attempt = (
+            db.scalar(
+                select(PaymentAttempt).where(
+                    PaymentAttempt.user_id == user.id,
+                    PaymentAttempt.reference_id == reference_id,
+                )
+            )
+            if reference_id
+            else None
+        )
+        return user, attempt
+
+    attempt = (
+        db.scalar(
+            select(PaymentAttempt).where(PaymentAttempt.reference_id == reference_id)
+        )
+        if reference_id
+        else None
+    )
+    if attempt:
+        invoice = db.get(Invoice, attempt.invoice_id)
+        if invoice:
+            user = db.get(User, invoice.user_id)
+            if user and user.is_active:
+                return user, attempt
+
+    # Compatibilidad con la URL antigua /webhooks/payram. Si la referencia no
+    # existe todavía, se valida contra el primer usuario y se registra como
+    # evento ignorado.
+    return default_user(db), attempt
+
+
+async def _handle_webhook(
     request: Request,
     background_tasks: BackgroundTasks,
-    db: Session = Depends(get_db),
+    db: Session,
+    token: str | None,
 ):
     settings: Settings = request.app.state.settings
-    payram_cfg = get_payram_config(db, settings)
-    if not payram_cfg.configured:
-        return JSONResponse({"error": "PayRam no configurado"}, status_code=503)
-
     raw_body = await request.body()
     if len(raw_body) > settings.payram_max_webhook_bytes:
         return JSONResponse({"error": "Payload demasiado grande"}, status_code=413)
+
+    try:
+        payload = parse_webhook_payload(raw_body)
+    except PayRamError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+
+    reference_id = str(
+        payload.get("reference_id") or payload.get("referenceID") or ""
+    ).strip()
+    status = str(payload.get("status") or "OPEN").upper()
+
+    user, attempt = _webhook_user(db, token, reference_id)
+    if token and not user:
+        return JSONResponse({"error": "Webhook no encontrado"}, status_code=404)
+    if not user:
+        return JSONResponse({"error": "PayRam no configurado"}, status_code=503)
+
+    payram_cfg = get_payram_config(db, settings, user.id)
+    if not payram_cfg.configured:
+        return JSONResponse({"error": "PayRam no configurado"}, status_code=503)
 
     signature = request.headers.get("x-payram-signature")
     legacy_key = request.headers.get("api-key")
@@ -69,33 +137,30 @@ async def payram_webhook(
         payram_cfg.api_key,
         require_signature=settings.payram_webhook_require_signature,
     ):
-        logger.warning("Webhook PayRam con firma inválida desde %s", request.client.host if request.client else "?")
+        logger.warning(
+            "Webhook PayRam con firma inválida desde %s (usuario %s)",
+            request.client.host if request.client else "?",
+            user.id,
+        )
         return JSONResponse({"error": "Firma inválida"}, status_code=401)
 
-    try:
-        payload = parse_webhook_payload(raw_body)
-    except PayRamError as exc:
-        return JSONResponse({"error": str(exc)}, status_code=400)
-
-    reference_id = str(payload.get("reference_id") or payload.get("referenceID") or "").strip()
-    status = str(payload.get("status") or "OPEN").upper()
     event_hash = hashlib.sha256(raw_body).hexdigest()
-
-    existing = db.scalar(select(WebhookEvent).where(WebhookEvent.event_hash == event_hash))
+    existing = db.scalar(
+        select(WebhookEvent).where(WebhookEvent.event_hash == event_hash)
+    )
     if existing and existing.processed_at:
         return JSONResponse({"ok": True, "duplicate": True})
 
-    attempt = db.scalar(
-        select(PaymentAttempt).where(PaymentAttempt.reference_id == reference_id)
-    ) if reference_id else None
     if not attempt:
         logger.warning("Webhook de referencia desconocida: %s", reference_id)
         event = existing or WebhookEvent(
+            user_id=user.id,
             event_hash=event_hash,
             reference_id=reference_id or None,
             status=status,
             payload_json=raw_body.decode("utf-8", errors="replace")[:16000],
         )
+        event.user_id = user.id
         event.processed_at = utcnow()
         event.error = "reference_id desconocido"
         db.add(event)
@@ -103,7 +168,7 @@ async def payram_webhook(
         return JSONResponse({"ok": True, "ignored": True})
 
     invoice = db.get(Invoice, attempt.invoice_id)
-    if not invoice:
+    if not invoice or invoice.user_id != user.id:
         return JSONResponse({"ok": True, "ignored": True})
 
     # Defensa en profundidad: la referencia ya vincula el pago a un intento,
@@ -119,19 +184,25 @@ async def payram_webhook(
         return JSONResponse({"error": "invoice_id inconsistente"}, status_code=400)
 
     try:
-        became_paid = apply_payment_status(db, invoice, attempt, payload, actor="payram-webhook")
+        became_paid = apply_payment_status(
+            db, invoice, attempt, payload, actor="payram-webhook"
+        )
     except Exception:
         db.rollback()
-        logger.exception("Error procesando webhook %s para %s", status, invoice.number)
+        logger.exception(
+            "Error procesando webhook %s para %s", status, invoice.number
+        )
         return JSONResponse({"error": "Error temporal"}, status_code=500)
 
     event = existing or WebhookEvent(
+        user_id=user.id,
         event_hash=event_hash,
         reference_id=reference_id,
         invoice_id=invoice.id,
         status=status,
         payload_json=raw_body.decode("utf-8", errors="replace")[:16000],
     )
+    event.user_id = user.id
     event.invoice_id = invoice.id
     event.status = status
     event.processed_at = utcnow()
@@ -149,6 +220,26 @@ async def payram_webhook(
             invoice.id,
             request.app.state.db.session_factory,
             settings,
+            user.id,
         )
 
     return JSONResponse({"ok": True, "status": invoice.status})
+
+
+@router.post("/webhooks/payram")
+async def payram_webhook(
+    request: Request,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    return await _handle_webhook(request, background_tasks, db, None)
+
+
+@router.post("/webhooks/payram/{token}")
+async def payram_webhook_scoped(
+    request: Request,
+    token: str,
+    background_tasks: BackgroundTasks,
+    db: Session = Depends(get_db),
+):
+    return await _handle_webhook(request, background_tasks, db, token)

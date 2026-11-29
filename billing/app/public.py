@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.app_settings import build_payram_client
 from app.config import Settings
 from app.db import get_db
 from app.invoices import (
@@ -68,7 +69,7 @@ def public_pay(request: Request, token: str, db: Session = Depends(get_db)):
             db,
             invoice,
             _settings(request),
-            request.app.state.payram,
+            build_payram_client(db, _settings(request), invoice.user_id),
             actor="customer",
         )
     except InvoiceError as exc:

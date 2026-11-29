@@ -13,11 +13,11 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.app_settings import (
-    get_admin_password_hash,
+    build_payram_client,
     get_payram_config,
     get_payram_configured,
     get_reply_to_email,
-    set_setting,
+    set_user_setting,
 )
 from app.config import Settings
 from app.db import get_db
@@ -32,18 +32,19 @@ from app.invoices import (
     reconcile_invoice,
 )
 from app.mailer import EmailError, send_invoice_email, send_receipt_email
-from app.models import AuditLog, Invoice, PaymentAttempt
+from app.models import AuditLog, Invoice, PaymentAttempt, User
 from app.payram import PayRamClient, PayRamError
 from app.pdf import build_invoice_pdf
 from app.security import (
     LoginRateLimiter,
-    hash_password,
     verify_csrf,
     verify_password,
 )
+from app.users import find_user_by_login, set_user_password, webhook_url
 from app.web import (
     client_ip,
     flash,
+    get_current_user,
     invoice_context,
     local_today,
     redirect,
@@ -63,8 +64,8 @@ def get_settings(request: Request) -> Settings:
     return request.app.state.settings
 
 
-def get_payram(request: Request) -> PayRamClient:
-    return request.app.state.payram
+def get_payram(request: Request, db: Session, user: User) -> PayRamClient:
+    return build_payram_client(db, get_settings(request), user.id)
 
 
 # ---------------------------------------------------------------------------
@@ -74,7 +75,7 @@ def get_payram(request: Request) -> PayRamClient:
 
 @public_admin_router.get("/login")
 def login_page(request: Request, next: str | None = None):
-    if request.session.get("admin"):
+    if request.session.get("user_id"):
         return redirect(safe_next(next))
     return render(request, "login.html", {"next": safe_next(next)})
 
@@ -89,22 +90,16 @@ def login_submit(
     db: Session = Depends(get_db),
 ):
     verify_csrf(request, csrf_token)
-    settings: Settings = request.app.state.settings
     limiter: LoginRateLimiter = request.app.state.login_limiter
     ip = client_ip(request)
     if limiter.is_blocked(ip):
         flash(request, "Demasiados intentos. Espera unos minutos.", "error")
         return redirect(f"/login?next={next}")
 
-    expected_hash = get_admin_password_hash(db, settings)
-    if not expected_hash and settings.admin_password:
-        expected_hash = hash_password(settings.admin_password)
-
-    if not expected_hash:
-        flash(request, "La cuenta administradora aún no está configurada.", "error")
-        return redirect("/login")
-
-    if username.strip() != settings.admin_username or not verify_password(password, expected_hash):
+    user = find_user_by_login(db, username)
+    if not user or not user.password_hash or not verify_password(
+        password, user.password_hash
+    ):
         limiter.record_failure(ip)
         logger.warning("Login fallido desde %s", ip)
         flash(request, "Usuario o contraseña incorrectos.", "error")
@@ -112,8 +107,7 @@ def login_submit(
 
     limiter.reset(ip)
     request.session.clear()
-    request.session["admin"] = True
-    request.session["admin_user"] = settings.admin_username
+    request.session["user_id"] = user.id
     return redirect(safe_next(next))
 
 
@@ -140,10 +134,11 @@ def dashboard(
 ):
     require_admin(request)
     settings = get_settings(request)
+    user = get_current_user(request, db)
     page = max(1, page)
     per_page = 25
 
-    conditions = []
+    conditions = [Invoice.user_id == user.id]
     if status and status != "all":
         conditions.append(Invoice.status == status)
     if q:
@@ -172,7 +167,8 @@ def dashboard(
     total_invoiced = int(
         db.scalar(
             select(func.coalesce(func.sum(Invoice.total_cents), 0)).where(
-                Invoice.status.in_(active_statuses)
+                Invoice.user_id == user.id,
+                Invoice.status.in_(active_statuses),
             )
         )
         or 0
@@ -180,7 +176,8 @@ def dashboard(
     collected = int(
         db.scalar(
             select(func.coalesce(func.sum(Invoice.paid_amount_cents), 0)).where(
-                Invoice.status.in_(["paid", "overpaid"])
+                Invoice.user_id == user.id,
+                Invoice.status.in_(["paid", "overpaid"]),
             )
         )
         or 0
@@ -191,12 +188,17 @@ def dashboard(
                 func.coalesce(
                     func.sum(Invoice.total_cents - Invoice.paid_amount_cents), 0
                 )
-            ).where(Invoice.status.in_(["open", "partially_paid", "expired"]))
+            ).where(
+                Invoice.user_id == user.id,
+                Invoice.status.in_(["open", "partially_paid", "expired"]),
+            )
         )
         or 0
     )
     status_rows = db.execute(
-        select(Invoice.status, func.count()).group_by(Invoice.status)
+        select(Invoice.status, func.count())
+        .where(Invoice.user_id == user.id)
+        .group_by(Invoice.status)
     ).all()
     counts = {str(row[0]): int(row[1]) for row in status_rows}
 
@@ -217,7 +219,7 @@ def dashboard(
                 "count": sum(counts.values()),
             },
             "counts": counts,
-            "payram_configured": get_payram_configured(db, settings),
+            "payram_configured": get_payram_configured(db, settings, user.id),
         },
     )
 
@@ -309,7 +311,8 @@ def _items_from_form(form) -> list[dict[str, str]]:
 def invoice_new(request: Request, db: Session = Depends(get_db)):
     require_admin(request)
     settings = get_settings(request)
-    if not get_payram_configured(db, settings):
+    user = get_current_user(request, db)
+    if not get_payram_configured(db, settings, user.id):
         flash(request, "Configura PayRam antes de crear facturas.", "warning")
         return redirect("/admin/settings")
     return render(
@@ -328,7 +331,8 @@ def invoice_new(request: Request, db: Session = Depends(get_db)):
 async def invoice_create(request: Request, db: Session = Depends(get_db)):
     require_admin(request)
     settings = get_settings(request)
-    if not get_payram_configured(db, settings):
+    user = get_current_user(request, db)
+    if not get_payram_configured(db, settings, user.id):
         flash(request, "Configura PayRam antes de crear facturas.", "warning")
         return redirect("/admin/settings")
     form = await request.form()
@@ -341,6 +345,7 @@ async def invoice_create(request: Request, db: Session = Depends(get_db)):
         due_date = date.fromisoformat(due_raw) if due_raw else None
         invoice = create_invoice(
             db,
+            user_id=user.id,
             customer_name=str(form.get("customer_name") or ""),
             customer_email=str(form.get("customer_email") or ""),
             customer_phone=str(form.get("customer_phone") or ""),
@@ -351,7 +356,7 @@ async def invoice_create(request: Request, db: Session = Depends(get_db)):
             issue_date=issue_date,
             due_date=due_date,
             prefix=settings.invoice_prefix,
-            actor="admin",
+            actor=user.username,
         )
     except (InvoiceError, ValueError) as exc:
         return render(
@@ -368,7 +373,9 @@ async def invoice_create(request: Request, db: Session = Depends(get_db)):
 
     link_error = None
     try:
-        ensure_payment_link(db, invoice, settings, get_payram(request), actor="admin")
+        ensure_payment_link(
+            db, invoice, settings, get_payram(request, db, user), actor=user.username
+        )
     except InvoiceError as exc:
         link_error = str(exc)
         logger.warning("Factura %s creada sin link: %s", invoice.number, exc)
@@ -380,12 +387,12 @@ async def invoice_create(request: Request, db: Session = Depends(get_db)):
                 invoice,
                 settings,
                 pdf_bytes,
-                reply_to=get_reply_to_email(db),
+                reply_to=get_reply_to_email(db, user.id),
             )
-            mark_email_sent(db, invoice, actor="admin")
+            mark_email_sent(db, invoice, actor=user.username)
             flash(request, f"Factura {invoice.number} creada y enviada por correo.", "success")
         except (EmailError, OSError) as exc:
-            mark_email_error(db, invoice, str(exc), actor="admin")
+            mark_email_error(db, invoice, str(exc), actor=user.username)
             flash(request, f"Factura creada, pero el correo falló: {exc}", "warning")
     else:
         if link_error:
@@ -405,8 +412,13 @@ async def invoice_create(request: Request, db: Session = Depends(get_db)):
 # ---------------------------------------------------------------------------
 
 
-def _get_invoice(db: Session, invoice_id: int) -> Invoice:
-    invoice = db.get(Invoice, invoice_id)
+def _get_invoice(db: Session, invoice_id: int, user_id: int) -> Invoice:
+    invoice = db.scalar(
+        select(Invoice).where(
+            Invoice.id == invoice_id,
+            Invoice.user_id == user_id,
+        )
+    )
     if not invoice:
         from fastapi import HTTPException
 
@@ -414,7 +426,9 @@ def _get_invoice(db: Session, invoice_id: int) -> Invoice:
     return invoice
 
 
-def _detail_context(request: Request, db: Session, invoice: Invoice) -> dict:
+def _detail_context(
+    request: Request, db: Session, invoice: Invoice, user: User
+) -> dict:
     settings = get_settings(request)
     attempts = list(
         db.scalars(
@@ -445,7 +459,7 @@ def _detail_context(request: Request, db: Session, invoice: Invoice) -> dict:
         "logs": logs,
         "active_attempt": active_attempt,
         "whatsapp_url": click_to_chat_url(invoice, settings),
-        "webhook_url": f"{settings.base_url}/webhooks/payram",
+        "webhook_url": webhook_url(settings, user),
         "email_configured": settings.smtp_configured,
     }
 
@@ -453,25 +467,31 @@ def _detail_context(request: Request, db: Session, invoice: Invoice) -> dict:
 @router.get("/admin/invoices/{invoice_id}")
 def invoice_detail(request: Request, invoice_id: int, db: Session = Depends(get_db)):
     require_admin(request)
-    invoice = _get_invoice(db, invoice_id)
-    return render(request, "invoice_detail.html", _detail_context(request, db, invoice))
+    user = get_current_user(request, db)
+    invoice = _get_invoice(db, invoice_id, user.id)
+    return render(
+        request,
+        "invoice_detail.html",
+        _detail_context(request, db, invoice, user),
+    )
 
 
 @router.post("/admin/invoices/{invoice_id}/link")
 async def invoice_create_link(request: Request, invoice_id: int, db: Session = Depends(get_db)):
     require_admin(request)
+    user = get_current_user(request, db)
     form = await request.form()
     verify_csrf(request, form.get("csrf_token"))
-    invoice = _get_invoice(db, invoice_id)
+    invoice = _get_invoice(db, invoice_id, user.id)
     force = str(form.get("force") or "") == "1"
     try:
         attempt = ensure_payment_link(
             db,
             invoice,
             get_settings(request),
-            get_payram(request),
+            get_payram(request, db, user),
             force_new=force,
-            actor="admin",
+            actor=user.username,
         )
         flash(request, f"Link de pago listo: {attempt.reference_id}", "success")
     except InvoiceError as exc:
@@ -482,11 +502,14 @@ async def invoice_create_link(request: Request, invoice_id: int, db: Session = D
 @router.post("/admin/invoices/{invoice_id}/refresh")
 async def invoice_refresh(request: Request, invoice_id: int, db: Session = Depends(get_db)):
     require_admin(request)
+    user = get_current_user(request, db)
     form = await request.form()
     verify_csrf(request, form.get("csrf_token"))
-    invoice = _get_invoice(db, invoice_id)
+    invoice = _get_invoice(db, invoice_id, user.id)
     try:
-        changed = reconcile_invoice(db, invoice, get_payram(request), actor="admin")
+        changed = reconcile_invoice(
+            db, invoice, get_payram(request, db, user), actor=user.username
+        )
         flash(
             request,
             "Pago actualizado." if changed else "Estado sincronizado con PayRam.",
@@ -500,23 +523,30 @@ async def invoice_refresh(request: Request, invoice_id: int, db: Session = Depen
 @router.post("/admin/invoices/{invoice_id}/send-email")
 async def invoice_send_email(request: Request, invoice_id: int, db: Session = Depends(get_db)):
     require_admin(request)
+    user = get_current_user(request, db)
     form = await request.form()
     verify_csrf(request, form.get("csrf_token"))
-    invoice = _get_invoice(db, invoice_id)
+    invoice = _get_invoice(db, invoice_id, user.id)
     settings = get_settings(request)
-    reply_to = get_reply_to_email(db)
+    reply_to = get_reply_to_email(db, user.id)
     try:
         if invoice.status in {"paid", "overpaid"}:
             pdf_bytes = build_invoice_pdf(invoice, settings)
             send_receipt_email(invoice, settings, pdf_bytes, reply_to=reply_to)
         else:
-            ensure_payment_link(db, invoice, settings, get_payram(request), actor="admin")
+            ensure_payment_link(
+                db,
+                invoice,
+                settings,
+                get_payram(request, db, user),
+                actor=user.username,
+            )
             pdf_bytes = build_invoice_pdf(invoice, settings)
             send_invoice_email(invoice, settings, pdf_bytes, reply_to=reply_to)
-        mark_email_sent(db, invoice, actor="admin")
+        mark_email_sent(db, invoice, actor=user.username)
         flash(request, f"Correo enviado a {invoice.customer_email}.", "success")
     except (InvoiceError, EmailError, OSError) as exc:
-        mark_email_error(db, invoice, str(exc), actor="admin")
+        mark_email_error(db, invoice, str(exc), actor=user.username)
         flash(request, f"No se pudo enviar el correo: {exc}", "error")
     return redirect(f"/admin/invoices/{invoice.id}")
 
@@ -524,11 +554,12 @@ async def invoice_send_email(request: Request, invoice_id: int, db: Session = De
 @router.post("/admin/invoices/{invoice_id}/cancel")
 async def invoice_cancel(request: Request, invoice_id: int, db: Session = Depends(get_db)):
     require_admin(request)
+    user = get_current_user(request, db)
     form = await request.form()
     verify_csrf(request, form.get("csrf_token"))
-    invoice = _get_invoice(db, invoice_id)
+    invoice = _get_invoice(db, invoice_id, user.id)
     try:
-        cancel_invoice(db, invoice, actor="admin")
+        cancel_invoice(db, invoice, actor=user.username)
         flash(request, "Factura anulada. El link de PayRam puede seguir activo hasta su expiración.", "warning")
     except InvoiceError as exc:
         flash(request, str(exc), "error")
@@ -538,11 +569,12 @@ async def invoice_cancel(request: Request, invoice_id: int, db: Session = Depend
 @router.post("/admin/invoices/{invoice_id}/reactivate")
 async def invoice_reactivate(request: Request, invoice_id: int, db: Session = Depends(get_db)):
     require_admin(request)
+    user = get_current_user(request, db)
     form = await request.form()
     verify_csrf(request, form.get("csrf_token"))
-    invoice = _get_invoice(db, invoice_id)
+    invoice = _get_invoice(db, invoice_id, user.id)
     try:
-        reactivate_invoice(db, invoice, actor="admin")
+        reactivate_invoice(db, invoice, actor=user.username)
         flash(request, "Factura reactivada.", "success")
     except InvoiceError as exc:
         flash(request, str(exc), "error")
@@ -552,7 +584,8 @@ async def invoice_reactivate(request: Request, invoice_id: int, db: Session = De
 @router.get("/admin/invoices/{invoice_id}/pdf")
 def invoice_pdf(request: Request, invoice_id: int, db: Session = Depends(get_db)):
     require_admin(request)
-    invoice = _get_invoice(db, invoice_id)
+    user = get_current_user(request, db)
+    invoice = _get_invoice(db, invoice_id, user.id)
     pdf_bytes = build_invoice_pdf(invoice, get_settings(request))
     return Response(
         content=pdf_bytes,
@@ -570,7 +603,8 @@ def invoice_pdf(request: Request, invoice_id: int, db: Session = Depends(get_db)
 def settings_page(request: Request, db: Session = Depends(get_db)):
     require_admin(request)
     settings = get_settings(request)
-    payram_cfg = get_payram_config(db, settings)
+    user = get_current_user(request, db)
+    payram_cfg = get_payram_config(db, settings, user.id)
     payram_ok = False
     payram_error = None
     payram_pairs = 0
@@ -608,8 +642,9 @@ def settings_page(request: Request, db: Session = Depends(get_db)):
             "payram_base_url": payram_cfg.base_url,
             "payram_public_url": payram_cfg.public_url,
             "payram_configured": payram_cfg.configured,
-            "webhook_url": f"{settings.base_url}/webhooks/payram",
-            "reply_to_email": get_reply_to_email(db),
+            "webhook_url": webhook_url(settings, user),
+            "reply_to_email": get_reply_to_email(db, user.id),
+            "current_user": user,
         },
     )
 
@@ -617,10 +652,11 @@ def settings_page(request: Request, db: Session = Depends(get_db)):
 @router.post("/admin/settings/payram")
 async def settings_payram(request: Request, db: Session = Depends(get_db)):
     require_admin(request)
+    user = get_current_user(request, db)
     form = await request.form()
     verify_csrf(request, form.get("csrf_token"))
     settings = get_settings(request)
-    current = get_payram_config(db, settings)
+    current = get_payram_config(db, settings, user.id)
 
     base_url = str(form.get("payram_base_url") or "").strip().rstrip("/")
     public_url = str(form.get("payram_public_url") or "").strip().rstrip("/")
@@ -643,19 +679,15 @@ async def settings_payram(request: Request, db: Session = Depends(get_db)):
         flash(request, "Falta la API key de PayRam.", "error")
         return redirect("/admin/settings")
 
-    set_setting(db, "payram_base_url", base_url, actor="admin")
-    set_setting(db, "payram_public_url", public_url, actor="admin")
-    if api_key_input:
-        set_setting(db, "payram_api_key", api_key, actor="admin")
-
-    updated = get_payram_config(db, settings)
-    request.app.state.payram_config = updated
-    request.app.state.payram = PayRamClient(
-        updated.base_url,
-        updated.api_key,
-        timeout=settings.payram_timeout_seconds,
-        public_url=updated.public_url,
+    set_user_setting(db, user.id, "payram_base_url", base_url, actor=user.username)
+    set_user_setting(
+        db, user.id, "payram_public_url", public_url, actor=user.username
     )
+    if api_key_input:
+        set_user_setting(
+            db, user.id, "payram_api_key", api_key, actor=user.username
+        )
+
     flash(request, "PayRam configurado. La sección Nueva factura quedó habilitada.", "success")
     return redirect("/admin/settings")
 
@@ -663,6 +695,7 @@ async def settings_payram(request: Request, db: Session = Depends(get_db)):
 @router.post("/admin/settings/reply-to")
 async def settings_reply_to(request: Request, db: Session = Depends(get_db)):
     require_admin(request)
+    user = get_current_user(request, db)
     form = await request.form()
     verify_csrf(request, form.get("csrf_token"))
     value = str(form.get("reply_to_email") or "").strip()
@@ -676,7 +709,7 @@ async def settings_reply_to(request: Request, db: Session = Depends(get_db)):
             flash(request, "El Reply-To es demasiado largo.", "error")
             return redirect("/admin/settings")
 
-    set_setting(db, "reply_to_email", value, actor="admin")
+    set_user_setting(db, user.id, "reply_to_email", value, actor=user.username)
     flash(
         request,
         "Reply-To actualizado." if value else "Reply-To eliminado.",
@@ -688,15 +721,15 @@ async def settings_reply_to(request: Request, db: Session = Depends(get_db)):
 @router.post("/admin/settings/password")
 async def settings_password(request: Request, db: Session = Depends(get_db)):
     require_admin(request)
+    user = get_current_user(request, db)
     form = await request.form()
     verify_csrf(request, form.get("csrf_token"))
-    settings = get_settings(request)
 
     current_password = str(form.get("current_password") or "")
     new_password = str(form.get("new_password") or "")
     confirm_password = str(form.get("confirm_password") or "")
 
-    if not verify_password(current_password, get_admin_password_hash(db, settings)):
+    if not verify_password(current_password, user.password_hash):
         flash(request, "La contraseña actual no es correcta.", "error")
         return redirect("/admin/settings")
     if len(new_password) < 12:
@@ -709,12 +742,7 @@ async def settings_password(request: Request, db: Session = Depends(get_db)):
         flash(request, "La nueva contraseña debe ser distinta de la actual.", "error")
         return redirect("/admin/settings")
 
-    set_setting(
-        db,
-        "admin_password_hash",
-        hash_password(new_password),
-        actor="admin",
-    )
+    set_user_password(db, user, new_password)
     request.session.clear()
     flash(
         request,
@@ -727,6 +755,7 @@ async def settings_password(request: Request, db: Session = Depends(get_db)):
 @router.post("/admin/settings/theme")
 async def settings_theme(request: Request, db: Session = Depends(get_db)):
     require_admin(request)
+    user = get_current_user(request, db)
     form = await request.form()
     verify_csrf(request, form.get("csrf_token"))
     theme = str(form.get("theme") or "").strip().lower()
@@ -734,6 +763,6 @@ async def settings_theme(request: Request, db: Session = Depends(get_db)):
         flash(request, "Tema inválido.", "error")
         return redirect("/admin/settings")
 
-    set_setting(db, "theme", theme, actor="admin")
+    set_user_setting(db, user.id, "theme", theme, actor=user.username)
     flash(request, f"Tema cambiado a {theme}.", "success")
     return redirect("/admin/settings")

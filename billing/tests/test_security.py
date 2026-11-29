@@ -37,12 +37,14 @@ def test_webhook_signature_legacy_api_key_only_when_allowed():
 
 def test_invoice_rejects_email_header_injection(app):
     from app.invoices import InvoiceError, create_invoice
+    from tests.helpers import default_user_id
 
     db = app.state.db.session()
     try:
         with pytest.raises(InvoiceError):
             create_invoice(
                 db,
+                user_id=default_user_id(db),
                 customer_name="ACME",
                 customer_email="a@b.com\r\nBcc: evil@example.com",
                 customer_phone=None,

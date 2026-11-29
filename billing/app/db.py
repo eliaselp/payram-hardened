@@ -10,7 +10,7 @@ from collections.abc import Generator
 from pathlib import Path
 
 from fastapi import Request
-from sqlalchemy import Engine, create_engine, event
+from sqlalchemy import Engine, create_engine, event, inspect, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
@@ -58,6 +58,45 @@ class Database:
         from app import models  # noqa: F401
 
         Base.metadata.create_all(self.engine)
+        self.migrate_schema()
+
+    def migrate_schema(self) -> None:
+        """Migración idempotente para bases SQLite/PostgreSQL existentes.
+
+        `create_all` crea tablas nuevas, pero no agrega columnas a tablas que
+        ya existen. Estas migraciones son las mínimas para el aislamiento por
+        usuario y se pueden ejecutar en cada arranque.
+        """
+        inspector = inspect(self.engine)
+        existing_tables = set(inspector.get_table_names())
+        if not existing_tables:
+            return
+
+        columns_by_table = {
+            "invoices": "user_id",
+            "payment_attempts": "user_id",
+            "webhook_events": "user_id",
+            "audit_log": "user_id",
+        }
+        with self.engine.begin() as connection:
+            for table, column in columns_by_table.items():
+                if table not in existing_tables:
+                    continue
+                columns = {col["name"] for col in inspector.get_columns(table)}
+                if column not in columns:
+                    connection.execute(
+                        text(f"ALTER TABLE {table} ADD COLUMN {column} INTEGER")
+                    )
+
+            for table, column in columns_by_table.items():
+                if table not in existing_tables:
+                    continue
+                connection.execute(
+                    text(
+                        f"CREATE INDEX IF NOT EXISTS ix_{table}_{column} "
+                        f"ON {table} ({column})"
+                    )
+                )
 
     def session(self) -> Session:
         return self.session_factory()

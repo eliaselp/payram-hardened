@@ -5,9 +5,11 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from app.app_settings import build_payram_client
 from app.config import Settings
 from app.main import create_app
 from app.security import hash_password
+from app.users import default_user
 
 
 @pytest.fixture()
@@ -49,6 +51,11 @@ def settings(tmp_path: Path) -> Settings:
 @pytest.fixture()
 def app(settings: Settings):
     application = create_app(settings)
+    # Compatibilidad para tests que usan el cliente PayRam directamente.
+    with application.state.db.session() as db:
+        user = default_user(db)
+        assert user is not None
+        application.state.payram = build_payram_client(db, settings, user.id)
     yield application
     application.state.db.dispose()
 

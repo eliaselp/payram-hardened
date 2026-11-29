@@ -14,11 +14,11 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app import admin, api, health, public, webhooks
-from app.app_settings import ensure_default_settings, get_payram_config
+from app.app_settings import get_payram_config
 from app.config import Settings, get_settings
 from app.db import Database
-from app.payram import PayRamClient
 from app.security import LoginRateLimiter
+from app.users import default_user, ensure_default_user
 from app.web import LoginRequired, login_redirect, render
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -41,11 +41,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     _configure_logging(settings.log_level)
 
     database = Database(settings.database_url)
-    if settings.auto_create_schema:
-        database.create_all()
-    ensure_default_settings(database, settings)
-    with database.session() as session:
-        payram_config = get_payram_config(session, settings)
+    # `create_all` es idempotente y también crea las tablas nuevas de
+    # multi-tenant. Las columnas user_id de tablas existentes se migran aparte.
+    database.create_all()
+    ensure_default_user(database, settings)
 
     app = FastAPI(
         title="PayRam Billing",
@@ -56,13 +55,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.db = database
-    app.state.payram_config = payram_config
-    app.state.payram = PayRamClient(
-        payram_config.base_url,
-        payram_config.api_key,
-        timeout=settings.payram_timeout_seconds,
-        public_url=payram_config.public_url,
-    )
     app.state.login_limiter = LoginRateLimiter(
         settings.login_max_attempts,
         settings.login_window_seconds,
@@ -139,9 +131,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def root():
         return RedirectResponse("/admin", status_code=302)
 
+    effective_key = ""
+    effective_public_url = settings.payram_public_base
+    with database.session() as session:
+        first_user = default_user(session)
+        if first_user:
+            first_config = get_payram_config(session, settings, first_user.id)
+            effective_key = first_config.api_key
+            effective_public_url = first_config.public_url
     for warning in settings.validation_warnings(
-        payram_api_key=payram_config.api_key,
-        payram_public_url=payram_config.public_url,
+        payram_api_key=effective_key,
+        payram_public_url=effective_public_url,
     ):
         logger.warning("Configuración: %s", warning)
     logger.info(

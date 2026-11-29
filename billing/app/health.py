@@ -6,10 +6,10 @@ import logging
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 
-from app.app_settings import get_payram_config
-from app.payram import PayRamClient, PayRamError
+from app.app_settings import PAYRAM_API_KEY_KEY
+from app.models import User, UserSetting
 
 logger = logging.getLogger(__name__)
 
@@ -27,22 +27,26 @@ def healthz(request: Request):
     except Exception:  # noqa: BLE001
         db_ok = False
 
-    settings = request.app.state.settings
-    with request.app.state.db.session() as session:
-        payram_cfg = get_payram_config(session, settings)
     payram_status = "not_configured"
-    if payram_cfg.configured:
-        client = PayRamClient(
-            payram_cfg.base_url,
-            payram_cfg.api_key,
-            timeout=2.5,
-            public_url=payram_cfg.public_url,
-        )
-        try:
-            client.get_ticker()
-            payram_status = "ok"
-        except PayRamError:
-            payram_status = "degraded"
+    try:
+        with request.app.state.db.session() as session:
+            configured_users = int(
+                session.scalar(
+                    select(func.count())
+                    .select_from(UserSetting)
+                    .join(User, User.id == UserSetting.user_id)
+                    .where(
+                        User.is_active.is_(True),
+                        UserSetting.key == PAYRAM_API_KEY_KEY,
+                        UserSetting.value != "",
+                    )
+                )
+                or 0
+            )
+        if configured_users:
+            payram_status = "configured"
+    except Exception:  # noqa: BLE001
+        payram_status = "unknown"
 
     payload = {
         "status": "ok" if db_ok else "error",

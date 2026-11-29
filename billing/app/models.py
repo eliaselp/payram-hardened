@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    Boolean,
     Date,
     DateTime,
     ForeignKey,
@@ -29,10 +30,60 @@ def new_public_token() -> str:
     return secrets.token_urlsafe(24)
 
 
+def new_webhook_token() -> str:
+    return secrets.token_urlsafe(24)
+
+
+class User(Base):
+    """Cuenta de acceso al panel. Cada usuario es un tenant aislado."""
+
+    __tablename__ = "users"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(80), unique=True, index=True)
+    email: Mapped[str | None] = mapped_column(
+        String(320), unique=True, index=True, nullable=True
+    )
+    password_hash: Mapped[str] = mapped_column(Text, default="")
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    # Hash SHA-256 de la API key de integración; la key completa no se guarda.
+    api_key_hash: Mapped[str | None] = mapped_column(
+        String(64), unique=True, index=True, nullable=True
+    )
+    # Token opaco para la URL de webhook propia del usuario.
+    webhook_token: Mapped[str] = mapped_column(
+        String(64), unique=True, index=True, default=new_webhook_token
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+    invoices: Mapped[list[Invoice]] = relationship(back_populates="user")
+
+
+class UserSetting(Base):
+    """Configuración editable por usuario, persistida en la base de datos."""
+
+    __tablename__ = "user_settings"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, onupdate=utcnow
+    )
+
+
 class Invoice(Base):
     __tablename__ = "invoices"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
     number: Mapped[str] = mapped_column(String(40), unique=True, index=True)
     public_token: Mapped[str] = mapped_column(
         String(64), unique=True, index=True, default=new_public_token
@@ -77,6 +128,7 @@ class Invoice(Base):
     whatsapp_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     receipt_sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    user: Mapped[User] = relationship(back_populates="invoices")
     items: Mapped[list[InvoiceItem]] = relationship(
         back_populates="invoice",
         cascade="all, delete-orphan",
@@ -111,6 +163,9 @@ class PaymentAttempt(Base):
     __tablename__ = "payment_attempts"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
     invoice_id: Mapped[int] = mapped_column(ForeignKey("invoices.id", ondelete="CASCADE"), index=True)
     reference_id: Mapped[str] = mapped_column(String(120), unique=True, index=True)
     url: Mapped[str] = mapped_column(Text)
@@ -130,6 +185,9 @@ class WebhookEvent(Base):
     __tablename__ = "webhook_events"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     event_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     reference_id: Mapped[str | None] = mapped_column(String(120), index=True, nullable=True)
     invoice_id: Mapped[int | None] = mapped_column(
@@ -158,6 +216,9 @@ class AuditLog(Base):
     __tablename__ = "audit_log"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True, nullable=True
+    )
     actor: Mapped[str] = mapped_column(String(80), default="system")
     action: Mapped[str] = mapped_column(String(80), index=True)
     invoice_id: Mapped[int | None] = mapped_column(
