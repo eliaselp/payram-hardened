@@ -1,12 +1,12 @@
 {% extends "base.html" %}
-{% block title %}Estado del sistema{% endblock %}
+{% block title %}Configuración{% endblock %}
 {% block content %}
 
 <div class="page-header">
   <div>
     <div class="eyebrow">Operación</div>
-    <h1>Estado del sistema</h1>
-    <p>Configuración activa, conexión con PayRam y puntos pendientes.</p>
+    <h1>Configuración</h1>
+    <p>Cuenta, correo, conexión con PayRam y puntos pendientes.</p>
   </div>
   <a class="btn" href="/admin/settings">Actualizar</a>
 </div>
@@ -86,6 +86,59 @@
           <dt>Remitente</dt><dd class="mono">{{ settings.smtp_from_email or '—' }}</dd>
           <dt>Reply-To actual</dt><dd class="mono">{{ reply_to_email or '—' }}</dd>
         </dl>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h2>Cuenta</h2></div>
+      <div class="card-body">
+        <p class="small muted mb-2">
+          Usuario actual: <span class="mono">{{ settings.admin_username }}</span>
+        </p>
+        <form method="post" action="/admin/settings/password" class="stack">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="field">
+            <label for="current_password">Contraseña actual</label>
+            <input
+              class="input"
+              id="current_password"
+              name="current_password"
+              type="password"
+              autocomplete="current-password"
+              required
+            >
+          </div>
+          <div class="form-grid">
+            <div class="field">
+              <label for="new_password">Nueva contraseña</label>
+              <input
+                class="input"
+                id="new_password"
+                name="new_password"
+                type="password"
+                autocomplete="new-password"
+                minlength="12"
+                required
+              >
+            </div>
+            <div class="field">
+              <label for="confirm_password">Confirmar contraseña</label>
+              <input
+                class="input"
+                id="confirm_password"
+                name="confirm_password"
+                type="password"
+                autocomplete="new-password"
+                minlength="12"
+                required
+              >
+            </div>
+          </div>
+          <span class="hint">Mínimo 12 caracteres. Al guardar se cierra la sesión actual.</span>
+          <div class="btn-row">
+            <button class="btn btn-primary" type="submit">Cambiar contraseña</button>
+          </div>
+        </form>
       </div>
     </div>
 

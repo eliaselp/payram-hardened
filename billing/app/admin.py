@@ -12,7 +12,11 @@ from fastapi.responses import Response
 from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
-from app.app_settings import get_reply_to_email, set_setting
+from app.app_settings import (
+    get_admin_password_hash,
+    get_reply_to_email,
+    set_setting,
+)
 from app.config import Settings
 from app.db import get_db
 from app.invoices import (
@@ -30,7 +34,12 @@ from app.mailer import EmailError, send_invoice_email, send_receipt_email
 from app.models import AuditLog, Invoice, PaymentAttempt
 from app.payram import PayRamClient, PayRamError
 from app.pdf import build_invoice_pdf
-from app.security import LoginRateLimiter, verify_csrf, verify_password
+from app.security import (
+    LoginRateLimiter,
+    hash_password,
+    verify_csrf,
+    verify_password,
+)
 from app.web import (
     client_ip,
     flash,
@@ -76,6 +85,7 @@ def login_submit(
     password: str = Form(...),
     csrf_token: str = Form(...),
     next: str = Form("/admin"),
+    db: Session = Depends(get_db),
 ):
     verify_csrf(request, csrf_token)
     settings: Settings = request.app.state.settings
@@ -85,15 +95,13 @@ def login_submit(
         flash(request, "Demasiados intentos. Espera unos minutos.", "error")
         return redirect(f"/login?next={next}")
 
-    if not settings.admin_configured:
+    expected_hash = get_admin_password_hash(db, settings)
+    if not expected_hash and settings.admin_password:
+        expected_hash = hash_password(settings.admin_password)
+
+    if not expected_hash:
         flash(request, "La cuenta administradora aún no está configurada.", "error")
         return redirect("/login")
-
-    expected_hash = settings.admin_password_hash
-    if not expected_hash and settings.admin_password:
-        from app.security import hash_password
-
-        expected_hash = hash_password(settings.admin_password)
 
     if username.strip() != settings.admin_username or not verify_password(password, expected_hash):
         limiter.record_failure(ip)
@@ -632,3 +640,42 @@ async def settings_reply_to(request: Request, db: Session = Depends(get_db)):
         "success",
     )
     return redirect("/admin/settings")
+
+
+@router.post("/admin/settings/password")
+async def settings_password(request: Request, db: Session = Depends(get_db)):
+    require_admin(request)
+    form = await request.form()
+    verify_csrf(request, form.get("csrf_token"))
+    settings = get_settings(request)
+
+    current_password = str(form.get("current_password") or "")
+    new_password = str(form.get("new_password") or "")
+    confirm_password = str(form.get("confirm_password") or "")
+
+    if not verify_password(current_password, get_admin_password_hash(db, settings)):
+        flash(request, "La contraseña actual no es correcta.", "error")
+        return redirect("/admin/settings")
+    if len(new_password) < 12:
+        flash(request, "La nueva contraseña debe tener al menos 12 caracteres.", "error")
+        return redirect("/admin/settings")
+    if new_password != confirm_password:
+        flash(request, "La nueva contraseña y su confirmación no coinciden.", "error")
+        return redirect("/admin/settings")
+    if new_password == current_password:
+        flash(request, "La nueva contraseña debe ser distinta de la actual.", "error")
+        return redirect("/admin/settings")
+
+    set_setting(
+        db,
+        "admin_password_hash",
+        hash_password(new_password),
+        actor="admin",
+    )
+    request.session.clear()
+    flash(
+        request,
+        "Contraseña actualizada. Inicia sesión de nuevo con la nueva contraseña.",
+        "success",
+    )
+    return redirect("/login")

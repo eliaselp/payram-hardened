@@ -19,7 +19,7 @@
       <nav class="nav">
         <a href="/admin" class="{% if request.url.path == '/admin' %}active{% endif %}">Facturas</a>
         <a href="/admin/invoices/new" class="{% if request.url.path == '/admin/invoices/new' %}active{% endif %}">Nueva factura</a>
-        <a href="/admin/settings" class="{% if request.url.path == '/admin/settings' %}active{% endif %}">Estado</a>
+        <a href="/admin/settings" class="{% if request.url.path == '/admin/settings' %}active{% endif %}">Configuración</a>
       </nav>
       <div class="topbar-actions">
         <span class="topbar-user">{{ request.session.get('admin_user', 'admin') }}</span>

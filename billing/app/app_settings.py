@@ -9,6 +9,7 @@ from app.db import Database
 from app.models import AppSetting, AuditLog
 
 REPLY_TO_KEY = "reply_to_email"
+ADMIN_PASSWORD_HASH_KEY = "admin_password_hash"
 
 
 def get_setting(db: Session, key: str, default: str = "") -> str:
@@ -30,11 +31,12 @@ def set_setting(
     else:
         row.value = value
 
+    audit_detail = "[redacted]" if key == ADMIN_PASSWORD_HASH_KEY else value[:4000]
     db.add(
         AuditLog(
             actor=actor,
             action=f"setting.{key}.updated",
-            detail=value[:4000],
+            detail=audit_detail,
         )
     )
     db.commit()
@@ -42,6 +44,11 @@ def set_setting(
 
 def get_reply_to_email(db: Session) -> str:
     return get_setting(db, REPLY_TO_KEY, "").strip()
+
+
+def get_admin_password_hash(db: Session, settings: Settings) -> str:
+    """El hash guardado desde el panel manda sobre ADMIN_PASSWORD_HASH."""
+    return get_setting(db, ADMIN_PASSWORD_HASH_KEY, "").strip() or settings.admin_password_hash or ""
 
 
 def ensure_default_settings(db: Database, settings: Settings) -> None:
