@@ -14,7 +14,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from jinja2 import Environment, FileSystemLoader, select_autoescape
 
-from app.app_settings import get_theme
+from app.app_settings import get_payram_configured, get_theme
 from app.config import Settings
 from app.models import Invoice
 from app.security import ensure_csrf_token
@@ -164,6 +164,14 @@ def current_theme(request: Request) -> str:
         return "claro"
 
 
+def current_payram_configured(request: Request) -> bool:
+    try:
+        with request.app.state.db.session() as session:
+            return get_payram_configured(session, request.app.state.settings)
+    except Exception:
+        return False
+
+
 def render(
     request: Request,
     name: str,
@@ -176,6 +184,7 @@ def render(
         "request": request,
         "settings": settings,
         "theme": current_theme(request),
+        "payram_configured": current_payram_configured(request),
         "csrf_token": ensure_csrf_token(request),
         "flashes": pop_flashes(request),
         "status_label": status_label,

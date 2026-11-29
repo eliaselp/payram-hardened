@@ -12,6 +12,7 @@ from email_validator import EmailNotValidError, validate_email
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.app_settings import get_payram_configured
 from app.config import Settings
 from app.models import AuditLog, Invoice, InvoiceItem, PaymentAttempt, utcnow
 from app.payram import (
@@ -223,9 +224,9 @@ def ensure_payment_link(
     if existing and not force_new:
         return existing
 
-    if not settings.payram_api_key:
+    if not get_payram_configured(db, settings):
         raise InvoiceError(
-            "PayRam aún no está configurado (PAYRAM_API_KEY). Configúralo y reinicia el servicio."
+            "PayRam aún no está configurado. Configúralo en Configuración."
         )
 
     remaining_cents = invoice.total_cents - invoice.paid_amount_cents

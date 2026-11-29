@@ -25,16 +25,41 @@
 <div class="detail-grid">
   <div class="stack">
     <div class="card">
-      <div class="card-header"><h2>PayRam</h2><span class="badge {{ 'success' if payram_ok else 'danger' }}">{{ 'Conectado' if payram_ok else 'Sin conexión' }}</span></div>
+      <div class="card-header"><h2>PayRam</h2><span class="badge {{ 'success' if payram_ok else ('warning' if payram_configured else 'danger') }}">{{ 'Conectado' if payram_ok else ('Configurado sin conexión' if payram_configured else 'Sin configurar') }}</span></div>
       <div class="card-body">
         {% if payram_ok %}
           <p class="small muted">La API respondió correctamente. {{ payram_pairs }} pares red/moneda disponibles en el ticker.</p>
         {% else %}
           <div class="alert error">{{ payram_error or 'No se pudo consultar PayRam.' }}</div>
         {% endif %}
-        <dl class="kv">
-          <dt>API interna</dt><dd class="mono">{{ settings.payram_base_url }}</dd>
-          <dt>URL pública de checkout</dt><dd class="mono">{{ settings.payram_public_base }}</dd>
+
+        <form method="post" action="/admin/settings/payram" class="stack mt-2">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+          <div class="form-grid">
+            <div class="field">
+              <label for="payram_base_url">URL interna de PayRam</label>
+              <input class="input mono" id="payram_base_url" name="payram_base_url" value="{{ payram_base_url }}" placeholder="http://caddy:8080">
+              <span class="hint">API interna usada por Billing dentro de Docker.</span>
+            </div>
+            <div class="field">
+              <label for="payram_public_url">URL pública de checkout</label>
+              <input class="input mono" id="payram_public_url" name="payram_public_url" value="{{ payram_public_url }}" placeholder="https://payment.example.com">
+              <span class="hint">La URL que verá el cliente al pagar.</span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="payram_api_key">API key de PayRam</label>
+            <input class="input" id="payram_api_key" name="payram_api_key" type="password" autocomplete="new-password" placeholder="Dejar vacío para conservar la actual">
+            <span class="hint">Actual: <span class="mono">{{ masked_key }}</span>. Se guarda en la base de datos, no en `.env`; el campo nunca se muestra completo.</span>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary" type="submit">Guardar PayRam</button>
+          </div>
+        </form>
+
+        <dl class="kv mt-2">
+          <dt>API interna</dt><dd class="mono">{{ payram_base_url }}</dd>
+          <dt>URL pública de checkout</dt><dd class="mono">{{ payram_public_url }}</dd>
           <dt>API key</dt><dd class="mono">{{ masked_key }}</dd>
           <dt>Webhook</dt><dd class="mono">{{ webhook_url }}</dd>
           <dt>Firma requerida</dt><dd>{{ 'Sí' if settings.payram_webhook_require_signature else 'No (solo legacy)' }}</dd>
@@ -196,7 +221,7 @@
       <h3 class="mb-1">Checklist de cobro</h3>
       <ul class="check-list">
         <li><span class="{{ 'ok' if payram_ok else 'warn' }}">{{ '✓' if payram_ok else '1' }}</span><span>PayRam instalado y accesible por HTTPS.</span></li>
-        <li><span class="{{ 'ok' if settings.payram_api_key else 'warn' }}">{{ '✓' if settings.payram_api_key else '2' }}</span><span>API key del proyecto en <span class="mono">.env</span>.</span></li>
+        <li><span class="{{ 'ok' if payram_configured else 'warn' }}">{{ '✓' if payram_configured else '2' }}</span><span>API key del proyecto configurada en la base de datos.</span></li>
         <li><span class="warn">3</span><span>Wallet Master + Cold wallet desplegadas en Base.</span></li>
         <li><span class="warn">4</span><span>USDC en Base habilitado en Payment Options.</span></li>
         <li><span class="warn">5</span><span>Smart Bridge activo para BTC, USDT-Tron, Solana y BNB.</span></li>

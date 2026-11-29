@@ -14,6 +14,8 @@ from sqlalchemy.orm import Session
 
 from app.app_settings import (
     get_admin_password_hash,
+    get_payram_config,
+    get_payram_configured,
     get_reply_to_email,
     set_setting,
 )
@@ -215,7 +217,7 @@ def dashboard(
                 "count": sum(counts.values()),
             },
             "counts": counts,
-            "payram_configured": settings.payram_configured,
+            "payram_configured": get_payram_configured(db, settings),
         },
     )
 
@@ -304,9 +306,12 @@ def _items_from_form(form) -> list[dict[str, str]]:
 
 
 @router.get("/admin/invoices/new")
-def invoice_new(request: Request):
+def invoice_new(request: Request, db: Session = Depends(get_db)):
     require_admin(request)
     settings = get_settings(request)
+    if not get_payram_configured(db, settings):
+        flash(request, "Configura PayRam antes de crear facturas.", "warning")
+        return redirect("/admin/settings")
     return render(
         request,
         "invoice_new.html",
@@ -323,6 +328,9 @@ def invoice_new(request: Request):
 async def invoice_create(request: Request, db: Session = Depends(get_db)):
     require_admin(request)
     settings = get_settings(request)
+    if not get_payram_configured(db, settings):
+        flash(request, "Configura PayRam antes de crear facturas.", "warning")
+        return redirect("/admin/settings")
     form = await request.form()
     verify_csrf(request, form.get("csrf_token"))
 
@@ -562,38 +570,94 @@ def invoice_pdf(request: Request, invoice_id: int, db: Session = Depends(get_db)
 def settings_page(request: Request, db: Session = Depends(get_db)):
     require_admin(request)
     settings = get_settings(request)
+    payram_cfg = get_payram_config(db, settings)
     payram_ok = False
     payram_error = None
     payram_pairs = 0
-    try:
-        probe = PayRamClient(
-            settings.payram_base_url,
-            settings.payram_api_key,
-            timeout=3.0,
-            public_url=settings.payram_public_base,
-        )
-        ticker = probe.get_ticker()
-        payram_ok = True
-        payram_pairs = len(ticker)
-    except PayRamError as exc:
-        payram_error = str(exc)
+    if payram_cfg.configured:
+        try:
+            probe = PayRamClient(
+                payram_cfg.base_url,
+                payram_cfg.api_key,
+                timeout=3.0,
+                public_url=payram_cfg.public_url,
+            )
+            ticker = probe.get_ticker()
+            payram_ok = True
+            payram_pairs = len(ticker)
+        except PayRamError as exc:
+            payram_error = str(exc)
+    else:
+        payram_error = "PayRam aún no tiene URL y API key configuradas."
 
     masked_key = "—"
-    if settings.payram_api_key:
-        masked_key = "•" * 8 + settings.payram_api_key[-4:]
+    if payram_cfg.api_key:
+        masked_key = "•" * 8 + payram_cfg.api_key[-4:]
     return render(
         request,
         "settings.html",
         {
-            "warnings": settings.validation_warnings(),
+            "warnings": settings.validation_warnings(
+                payram_api_key=payram_cfg.api_key,
+                payram_public_url=payram_cfg.public_url,
+            ),
             "payram_ok": payram_ok,
             "payram_error": payram_error,
             "payram_pairs": payram_pairs,
             "masked_key": masked_key,
+            "payram_base_url": payram_cfg.base_url,
+            "payram_public_url": payram_cfg.public_url,
+            "payram_configured": payram_cfg.configured,
             "webhook_url": f"{settings.base_url}/webhooks/payram",
             "reply_to_email": get_reply_to_email(db),
         },
     )
+
+
+@router.post("/admin/settings/payram")
+async def settings_payram(request: Request, db: Session = Depends(get_db)):
+    require_admin(request)
+    form = await request.form()
+    verify_csrf(request, form.get("csrf_token"))
+    settings = get_settings(request)
+    current = get_payram_config(db, settings)
+
+    base_url = str(form.get("payram_base_url") or "").strip().rstrip("/")
+    public_url = str(form.get("payram_public_url") or "").strip().rstrip("/")
+    api_key_input = str(form.get("payram_api_key") or "").strip()
+
+    if not base_url.startswith(("http://", "https://")):
+        flash(request, "La URL interna de PayRam no es válida.", "error")
+        return redirect("/admin/settings")
+    if not public_url:
+        public_url = base_url
+    if not public_url.startswith(("http://", "https://")):
+        flash(request, "La URL pública de PayRam no es válida.", "error")
+        return redirect("/admin/settings")
+    if settings.is_production and not public_url.startswith("https://"):
+        flash(request, "La URL pública de PayRam debe usar HTTPS en producción.", "error")
+        return redirect("/admin/settings")
+
+    api_key = api_key_input or current.api_key
+    if not api_key:
+        flash(request, "Falta la API key de PayRam.", "error")
+        return redirect("/admin/settings")
+
+    set_setting(db, "payram_base_url", base_url, actor="admin")
+    set_setting(db, "payram_public_url", public_url, actor="admin")
+    if api_key_input:
+        set_setting(db, "payram_api_key", api_key, actor="admin")
+
+    updated = get_payram_config(db, settings)
+    request.app.state.payram_config = updated
+    request.app.state.payram = PayRamClient(
+        updated.base_url,
+        updated.api_key,
+        timeout=settings.payram_timeout_seconds,
+        public_url=updated.public_url,
+    )
+    flash(request, "PayRam configurado. La sección Nueva factura quedó habilitada.", "success")
+    return redirect("/admin/settings")
 
 
 @router.post("/admin/settings/reply-to")

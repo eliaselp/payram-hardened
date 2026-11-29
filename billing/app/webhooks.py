@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.app_settings import get_reply_to_email
+from app.app_settings import get_payram_config, get_reply_to_email
 from app.config import Settings
 from app.db import get_db
 from app.invoices import apply_payment_status, mark_receipt_sent
@@ -52,7 +52,8 @@ async def payram_webhook(
     db: Session = Depends(get_db),
 ):
     settings: Settings = request.app.state.settings
-    if not settings.payram_api_key:
+    payram_cfg = get_payram_config(db, settings)
+    if not payram_cfg.configured:
         return JSONResponse({"error": "PayRam no configurado"}, status_code=503)
 
     raw_body = await request.body()
@@ -65,7 +66,7 @@ async def payram_webhook(
         raw_body,
         signature,
         legacy_key,
-        settings.payram_api_key,
+        payram_cfg.api_key,
         require_signature=settings.payram_webhook_require_signature,
     ):
         logger.warning("Webhook PayRam con firma inválida desde %s", request.client.host if request.client else "?")

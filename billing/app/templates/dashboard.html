@@ -8,13 +8,17 @@
     <h1>Facturas</h1>
     <p>Crea una factura, genera el link de PayRam y envíalo a tu cliente.</p>
   </div>
+  {% if payram_configured %}
   <a class="btn btn-primary" href="/admin/invoices/new">Nueva factura</a>
+  {% else %}
+  <a class="btn btn-primary" href="/admin/settings">Configurar PayRam</a>
+  {% endif %}
 </div>
 
 {% if not payram_configured %}
 <div class="alert warning">
   <strong>PayRam aún no está conectado.</strong>
-  Configura <span class="mono">PAYRAM_BASE_URL</span> y <span class="mono">PAYRAM_API_KEY</span> en el archivo <span class="mono">.env</span> y reinicia el servicio. Puedes crear facturas, pero los links de pago fallarán hasta entonces.
+  Configura la URL y la API key desde <a href="/admin/settings">Configuración</a>. La sección de nueva factura se habilitará automáticamente.
 </div>
 {% endif %}
 
@@ -113,7 +117,11 @@
   <div class="empty">
     <h3>No hay facturas todavía</h3>
     <p>Crea la primera y genera un link de pago multi‑método liquidado en USDC en Base.</p>
+    {% if payram_configured %}
     <a class="btn btn-primary" href="/admin/invoices/new">Crear factura</a>
+    {% else %}
+    <a class="btn btn-primary" href="/admin/settings">Configurar PayRam</a>
+    {% endif %}
   </div>
   {% endif %}
 </div>

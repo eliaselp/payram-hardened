@@ -145,8 +145,17 @@ class Settings(BaseSettings):
     def admin_configured(self) -> bool:
         return bool(self.admin_password_hash or self.admin_password)
 
-    def validation_warnings(self) -> list[str]:
+    def validation_warnings(
+        self,
+        *,
+        payram_api_key: str | None = None,
+        payram_public_url: str | None = None,
+    ) -> list[str]:
         warnings: list[str] = []
+        effective_payram_key = self.payram_api_key if payram_api_key is None else payram_api_key
+        effective_public_base = (
+            payram_public_url if payram_public_url is not None else self.payram_public_base
+        ).rstrip("/")
         if self.is_production:
             if self.secret_key.startswith("dev-only"):
                 warnings.append("SECRET_KEY sigue siendo el valor de desarrollo.")
@@ -156,8 +165,8 @@ class Settings(BaseSettings):
                 warnings.append("Las cookies de sesión no están marcadas como Secure.")
             if not self.admin_password_hash:
                 warnings.append("ADMIN_PASSWORD_HASH no está configurado.")
-            if not self.payram_api_key:
-                warnings.append("PAYRAM_API_KEY aún no está configurado.")
+            if not effective_payram_key:
+                warnings.append("PayRam aún no tiene API key configurada.")
             if self.debug:
                 warnings.append("DEBUG debe ser false en producción.")
             if not self.payram_webhook_require_signature:
@@ -166,8 +175,8 @@ class Settings(BaseSettings):
                 warnings.append("ALLOWED_HOSTS no debe contener '*' en producción.")
             if self.admin_password and not self.admin_password_hash:
                 warnings.append("ADMIN_PASSWORD en claro no debe usarse en producción.")
-            if not self.payram_public_base.startswith("https://"):
-                warnings.append("PAYRAM_PUBLIC_URL debe usar HTTPS en producción.")
+            if not effective_public_base.startswith("https://"):
+                warnings.append("La URL pública de PayRam debe usar HTTPS en producción.")
         if not self.smtp_configured:
             warnings.append("SMTP no configurado: el envío de correo está deshabilitado.")
         if not self.billing_api_key:

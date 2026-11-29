@@ -6,7 +6,12 @@ import httpx
 import respx
 from sqlalchemy import select
 
-from app.app_settings import get_admin_password_hash, get_reply_to_email, get_theme
+from app.app_settings import (
+    get_admin_password_hash,
+    get_payram_config,
+    get_reply_to_email,
+    get_theme,
+)
 from app.models import Invoice, PaymentAttempt
 from app.security import verify_password
 from app.whatsapp import click_to_chat_url, message_text
@@ -263,6 +268,41 @@ def test_admin_can_change_theme(app, client):
 
     page = client.get("/admin/settings")
     assert 'data-theme="oscuro"' in page.text
+
+
+def test_payram_must_be_configured_before_new_invoice(app, client):
+    app.state.settings.payram_api_key = ""
+    login(client)
+
+    blocked = client.get("/admin/invoices/new", follow_redirects=False)
+    assert blocked.status_code == 303
+    assert blocked.headers["location"] == "/admin/settings"
+
+    page = client.get("/admin/settings")
+    assert 'name="payram_base_url"' in page.text
+    assert 'name="payram_api_key"' in page.text
+    match = re.search(r'name="csrf_token" value="([^"]+)"', page.text)
+    assert match
+    response = client.post(
+        "/admin/settings/payram",
+        data={
+            "csrf_token": match.group(1),
+            "payram_base_url": "http://caddy:8080",
+            "payram_public_url": "https://payram.test",
+            "payram_api_key": "db-payram-key",
+        },
+        follow_redirects=False,
+    )
+    assert response.status_code == 303
+
+    with app.state.db.session() as db:
+        cfg = get_payram_config(db, app.state.settings)
+        assert cfg.base_url == "http://caddy:8080"
+        assert cfg.public_url == "https://payram.test"
+        assert cfg.api_key == "db-payram-key"
+
+    enabled = client.get("/admin/invoices/new")
+    assert enabled.status_code == 200
 
 
 def test_api_create_invoice_and_idempotency(app, client):

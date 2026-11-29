@@ -14,7 +14,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app import admin, api, health, public, webhooks
-from app.app_settings import ensure_default_settings
+from app.app_settings import ensure_default_settings, get_payram_config
 from app.config import Settings, get_settings
 from app.db import Database
 from app.payram import PayRamClient
@@ -44,6 +44,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     if settings.auto_create_schema:
         database.create_all()
     ensure_default_settings(database, settings)
+    with database.session() as session:
+        payram_config = get_payram_config(session, settings)
 
     app = FastAPI(
         title="PayRam Billing",
@@ -54,11 +56,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     app.state.settings = settings
     app.state.db = database
+    app.state.payram_config = payram_config
     app.state.payram = PayRamClient(
-        settings.payram_base_url,
-        settings.payram_api_key,
+        payram_config.base_url,
+        payram_config.api_key,
         timeout=settings.payram_timeout_seconds,
-        public_url=settings.payram_public_base,
+        public_url=payram_config.public_url,
     )
     app.state.login_limiter = LoginRateLimiter(
         settings.login_max_attempts,
@@ -136,7 +139,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def root():
         return RedirectResponse("/admin", status_code=302)
 
-    for warning in settings.validation_warnings():
+    for warning in settings.validation_warnings(
+        payram_api_key=payram_config.api_key,
+        payram_public_url=payram_config.public_url,
+    ):
         logger.warning("Configuración: %s", warning)
     logger.info(
         "PayRam Billing %s iniciado (env=%s, base_url=%s)",

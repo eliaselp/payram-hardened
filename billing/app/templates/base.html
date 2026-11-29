@@ -24,7 +24,9 @@
       {% if request.session.get('admin') %}
       <nav class="nav">
         <a href="/admin" class="{% if request.url.path == '/admin' %}active{% endif %}">Facturas</a>
+        {% if payram_configured %}
         <a href="/admin/invoices/new" class="{% if request.url.path == '/admin/invoices/new' %}active{% endif %}">Nueva factura</a>
+        {% endif %}
         <a href="/admin/settings" class="{% if request.url.path == '/admin/settings' %}active{% endif %}">Configuración</a>
       </nav>
       <div class="topbar-actions">
@@ -61,7 +63,9 @@
     </div>
     <nav class="mobile-nav" aria-label="Secciones">
       <a href="/admin" class="{% if request.url.path == '/admin' %}active{% endif %}">Facturas</a>
+      {% if payram_configured %}
       <a href="/admin/invoices/new" class="{% if request.url.path == '/admin/invoices/new' %}active{% endif %}">Nueva factura</a>
+      {% endif %}
       <a href="/admin/settings" class="{% if request.url.path == '/admin/settings' %}active{% endif %}">Configuración</a>
     </nav>
     <div class="mobile-sidebar-foot">

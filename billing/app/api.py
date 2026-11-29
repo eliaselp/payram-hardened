@@ -11,7 +11,7 @@ from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.app_settings import get_reply_to_email
+from app.app_settings import get_payram_configured, get_reply_to_email
 from app.config import Settings
 from app.db import get_db
 from app.invoices import (
@@ -120,6 +120,11 @@ def api_create_invoice(
     db: Session = Depends(get_db),
 ):
     settings: Settings = request.app.state.settings
+    if not get_payram_configured(db, settings):
+        raise HTTPException(
+            status_code=503,
+            detail="PayRam no está configurado. Configúralo en Configuración.",
+        )
     if payload.external_id:
         existing = db.scalar(select(Invoice).where(Invoice.external_id == payload.external_id))
         if existing:

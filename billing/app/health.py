@@ -8,6 +8,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from sqlalchemy import text
 
+from app.app_settings import get_payram_config
 from app.payram import PayRamClient, PayRamError
 
 logger = logging.getLogger(__name__)
@@ -27,12 +28,15 @@ def healthz(request: Request):
         db_ok = False
 
     settings = request.app.state.settings
+    with request.app.state.db.session() as session:
+        payram_cfg = get_payram_config(session, settings)
     payram_status = "not_configured"
-    if settings.payram_configured:
+    if payram_cfg.configured:
         client = PayRamClient(
-            settings.payram_base_url,
-            settings.payram_api_key,
+            payram_cfg.base_url,
+            payram_cfg.api_key,
             timeout=2.5,
+            public_url=payram_cfg.public_url,
         )
         try:
             client.get_ticker()
