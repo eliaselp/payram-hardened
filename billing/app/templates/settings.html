@@ -145,16 +145,30 @@
     <div class="card">
       <div class="card-header"><h2>Apariencia</h2></div>
       <div class="card-body">
-        <form method="post" action="/admin/settings/theme" class="stack">
+        <form method="post" action="/admin/settings/theme" class="stack" data-theme-form>
           <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
-          <div class="theme-options">
-            <label class="theme-option">
+          <div class="theme-options" role="radiogroup" aria-label="Tema de la interfaz">
+            <label class="theme-option {% if theme == 'claro' %}is-selected{% endif %}" data-theme-option="claro">
               <input type="radio" name="theme" value="claro" {% if theme == 'claro' %}checked{% endif %}>
-              <span>Claro</span>
+              <span class="theme-swatch theme-swatch-light" aria-hidden="true">
+                <span class="theme-swatch-bar"></span>
+                <span class="theme-swatch-card"></span>
+              </span>
+              <span class="theme-option-text">
+                <strong>Claro</strong>
+                <small>Fondo luminoso, ideal para oficina.</small>
+              </span>
             </label>
-            <label class="theme-option">
+            <label class="theme-option {% if theme == 'oscuro' %}is-selected{% endif %}" data-theme-option="oscuro">
               <input type="radio" name="theme" value="oscuro" {% if theme == 'oscuro' %}checked{% endif %}>
-              <span>Oscuro</span>
+              <span class="theme-swatch theme-swatch-dark" aria-hidden="true">
+                <span class="theme-swatch-bar"></span>
+                <span class="theme-swatch-card"></span>
+              </span>
+              <span class="theme-option-text">
+                <strong>Oscuro</strong>
+                <small>Contraste bajo, ideal para poca luz.</small>
+              </span>
             </label>
           </div>
           <span class="hint">El tema se guarda en la base de datos y se aplica a tu sesión.</span>

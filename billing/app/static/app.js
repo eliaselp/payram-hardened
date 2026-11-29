@@ -118,4 +118,29 @@
       }
     }, 15000);
   }
+
+  // Selector de tema: marca la tarjeta activa y aplica el cambio al elegir.
+  const themeForm = document.querySelector("[data-theme-form]");
+  if (themeForm) {
+    const options = Array.from(themeForm.querySelectorAll(".theme-option"));
+    function syncThemeSelection() {
+      options.forEach(function (option) {
+        const input = option.querySelector('input[name="theme"]');
+        option.classList.toggle("is-selected", Boolean(input && input.checked));
+      });
+    }
+    options.forEach(function (option) {
+      const input = option.querySelector('input[name="theme"]');
+      if (!input) return;
+      input.addEventListener("change", function () {
+        syncThemeSelection();
+        if (typeof themeForm.requestSubmit === "function") {
+          themeForm.requestSubmit();
+        } else {
+          themeForm.submit();
+        }
+      });
+    });
+    syncThemeSelection();
+  }
 })();
